@@ -7,6 +7,30 @@ from my_agent.tools.base import Tool, ToolResult
 from my_agent.tools.registry import ToolRegistry
 
 
+TODO_UPDATE_REMINDER = "<reminder>Update your todos.</reminder>"
+TODO_REQUIRED_MESSAGE = (
+    "Error: todo_write required before other tools on multi-step tasks. "
+    "Call todo_write first with pending steps."
+)
+MULTI_STEP_MARKERS = (
+    " then ",
+    " and ",
+    " after ",
+    " before ",
+    "然后",
+    "再",
+    "并",
+    "接着",
+    ";",
+    "；",
+)
+
+
+def looks_like_multistep_task(user_text: str) -> bool:
+    normalized = f" {user_text.lower()} "
+    return any(marker in normalized for marker in MULTI_STEP_MARKERS)
+
+
 class AgentLoop:
     def __init__(
         self,
@@ -25,13 +49,16 @@ class AgentLoop:
         ]
         tool_defs = self.registry.definitions()
         rounds_since_todo = 0
+        has_todo_tool = any(tool_def["name"] == "todo_write" for tool_def in tool_defs)
+        todo_required = has_todo_tool and looks_like_multistep_task(user_text)
+        todo_used = False
 
         while True:
             if rounds_since_todo >= 3:
                 # s05: 长任务里提醒模型更新计划，避免连续执行工具后偏离原始步骤。
                 messages.append({
                     "role": "user",
-                    "content": "<reminder>Update your todos.</reminder>",
+                    "content": TODO_UPDATE_REMINDER,
                 })
                 rounds_since_todo = 0
 
@@ -43,6 +70,26 @@ class AgentLoop:
                     messages.append({"role": "user", "content": str(force)})
                     continue
                 return response
+
+            if (
+                todo_required
+                and not todo_used
+                and not any(tool_call.name == "todo_write" for tool_call in response.tool_calls)
+            ):
+                # s05: 对多步骤任务做一次硬约束，防止模型跳过计划直接动手。
+                messages.append({
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": tool_call.id,
+                            "content": TODO_REQUIRED_MESSAGE,
+                            "is_error": True,
+                        }
+                        for tool_call in response.tool_calls
+                    ],
+                })
+                continue
 
             tool_results: list[dict[str, Any]] = []
             for tool_call in response.tool_calls:
@@ -73,6 +120,7 @@ class AgentLoop:
                 })
 
             if any(tool_call.name == "todo_write" for tool_call in response.tool_calls):
+                todo_used = True
                 rounds_since_todo = 0
             else:
                 rounds_since_todo += 1

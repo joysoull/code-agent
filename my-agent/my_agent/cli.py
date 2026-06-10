@@ -64,7 +64,7 @@ def build_loop() -> AgentLoop:
         system=(
             f"You are a coding agent at {root}. "
             "Use tools to solve tasks. Destructive operations require approval. "
-            "Before starting any multi-step task, use todo_write to plan your steps. "
+            "For multi-step tasks, your first tool call must be todo_write. "
             "Update status as you go."
         ),
     )

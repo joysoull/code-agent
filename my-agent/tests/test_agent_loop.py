@@ -241,3 +241,42 @@ def test_agent_loop_resets_todo_reminder_counter_after_todo_write():
         message["content"] != "<reminder>Update your todos.</reminder>"
         for message in provider.messages_seen
     )
+
+
+def test_agent_loop_requires_todo_write_before_other_tools_for_multistep_tasks():
+    provider = FakeProvider([
+        ModelResponse(tool_calls=[
+            ToolCall(
+                id="toolu_fake_1",
+                name="bash",
+                input={"command": "python s05_demo_test.py"},
+            )
+        ]),
+        ModelResponse(tool_calls=[
+            ToolCall(
+                id="toolu_fake_2",
+                name="todo_write",
+                input={
+                    "todos": [
+                        {"content": "Create demo file", "status": "pending"},
+                        {"content": "Run tests", "status": "pending"},
+                    ]
+                },
+            )
+        ]),
+        ModelResponse(final_text="done"),
+    ])
+    tool = RecordingTool()
+    loop = AgentLoop(provider=provider, tools=[tool, TodoWriteTool()])
+
+    result = loop.run("Create a file, then run tests")
+
+    assert result.final_text == "done"
+    assert tool.calls == []
+    assert any(
+        isinstance(message["content"], list)
+        and message["content"]
+        and message["content"][0]["is_error"] is True
+        and "todo_write required" in message["content"][0]["content"]
+        for message in provider.messages_seen
+    )

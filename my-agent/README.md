@@ -37,9 +37,10 @@
 
 - `todo_write` 规划工具，维护当前进程内的任务列表
 - todo 状态支持 `pending`、`in_progress`、`completed`
+- 多步骤任务首次执行其他工具前必须先调用 `todo_write`，否则 harness 会返回错误 tool result 并要求先规划
 - 连续 3 轮工具调用未更新 todo 时，循环会注入 `<reminder>Update your todos.</reminder>`
 - CLI 默认工具数量为 6：`bash`、`read_file`、`write_file`、`edit_file`、`glob`、`todo_write`
-- 系统提示要求多步骤任务先使用 `todo_write` 规划，并在执行过程中更新状态
+- 系统提示要求多步骤任务首个工具调用必须是 `todo_write`，并在执行过程中更新状态
 
 ## 运行测试
 
