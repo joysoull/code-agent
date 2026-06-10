@@ -1,6 +1,7 @@
 from my_agent.core.hooks import HookEvent, HookRegistry
 from my_agent.core.loop import AgentLoop
 from my_agent.core.messages import ModelResponse, ToolCall
+from my_agent.core.recovery import CONTINUATION_PROMPT, RecoveryConfig
 from my_agent.providers.fake import FakeProvider
 from my_agent.tools.base import ToolResult
 from my_agent.tools.todo import TodoWriteTool
@@ -362,7 +363,14 @@ class PromptTooLongProvider:
         self.calls = 0
         self.messages_seen = []
 
-    def create_message(self, messages, tools, system_context=""):
+    def create_message(
+        self,
+        messages,
+        tools,
+        system_context="",
+        max_tokens=8000,
+        model=None,
+    ):
         self.calls += 1
         self.messages_seen = [dict(message) for message in messages]
         if self.calls == 1:
@@ -371,7 +379,14 @@ class PromptTooLongProvider:
 
 
 class AlwaysPromptTooLongProvider:
-    def create_message(self, messages, tools, system_context=""):
+    def create_message(
+        self,
+        messages,
+        tools,
+        system_context="",
+        max_tokens=8000,
+        model=None,
+    ):
         raise RuntimeError("prompt_too_long")
 
 
@@ -630,3 +645,166 @@ def test_agent_loop_refreshes_system_prompt_after_tool_round():
 
     assert prompt.update_lengths == [1, 3]
     assert provider.system_contexts_seen == ["prompt:1", "prompt:3"]
+
+
+class RecordingRequestProvider:
+    def __init__(self, responses):
+        self._responses = list(responses)
+        self.calls = []
+
+    def create_message(
+        self,
+        messages,
+        tools,
+        system_context="",
+        max_tokens=8000,
+        model=None,
+    ):
+        self.calls.append({
+            "messages": [dict(message) for message in messages],
+            "max_tokens": max_tokens,
+            "model": model,
+            "system_context": system_context,
+        })
+        if not self._responses:
+            raise AssertionError("RecordingRequestProvider has no responses left")
+        next_response = self._responses.pop(0)
+        if isinstance(next_response, BaseException):
+            raise next_response
+        return next_response
+
+
+def test_agent_loop_escalates_max_tokens_without_appending_truncated_output():
+    provider = RecordingRequestProvider([
+        ModelResponse(
+            content=[{"type": "text", "text": "partial"}],
+            final_text="partial",
+            stop_reason="max_tokens",
+        ),
+        ModelResponse(final_text="done", stop_reason="end_turn"),
+    ])
+    loop = AgentLoop(provider=provider, tools=[])
+
+    result = loop.run("write a long answer")
+
+    assert result.final_text == "done"
+    assert [call["max_tokens"] for call in provider.calls] == [8000, 64000]
+    assert provider.calls[1]["messages"] == [
+        {"role": "user", "content": "write a long answer"}
+    ]
+
+
+def test_agent_loop_continues_after_escalated_max_tokens():
+    provider = RecordingRequestProvider([
+        ModelResponse(
+            content=[{"type": "text", "text": "first partial"}],
+            final_text="first partial",
+            stop_reason="max_tokens",
+        ),
+        ModelResponse(
+            content=[{"type": "text", "text": "second partial"}],
+            final_text="second partial",
+            stop_reason="max_tokens",
+        ),
+        ModelResponse(final_text="done", stop_reason="end_turn"),
+    ])
+    loop = AgentLoop(provider=provider, tools=[])
+
+    result = loop.run("write a long answer")
+
+    assert result.final_text == "done"
+    assert provider.calls[2]["messages"][-2:] == [
+        {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "second partial"}],
+        },
+        {"role": "user", "content": CONTINUATION_PROMPT},
+    ]
+
+
+def test_agent_loop_stops_after_continuation_limit_for_max_tokens():
+    provider = RecordingRequestProvider([
+        ModelResponse(
+            content=[{"type": "text", "text": "first partial"}],
+            final_text="first partial",
+            stop_reason="max_tokens",
+        ),
+        ModelResponse(
+            content=[{"type": "text", "text": "partial 1"}],
+            final_text="partial 1",
+            stop_reason="max_tokens",
+        ),
+        ModelResponse(
+            content=[{"type": "text", "text": "partial 2"}],
+            final_text="partial 2",
+            stop_reason="max_tokens",
+        ),
+        ModelResponse(
+            content=[{"type": "text", "text": "partial 3"}],
+            final_text="partial 3",
+            stop_reason="max_tokens",
+        ),
+        ModelResponse(
+            content=[{"type": "text", "text": "partial 4"}],
+            final_text="partial 4",
+            stop_reason="max_tokens",
+        ),
+    ])
+    loop = AgentLoop(provider=provider, tools=[])
+
+    result = loop.run("write a long answer")
+
+    assert result.final_text == "partial 4"
+    assert len(provider.calls) == 5
+
+
+def test_agent_loop_retries_transient_rate_limit_errors():
+    sleeps = []
+    provider = RecordingRequestProvider([
+        RuntimeError("HTTP 429 rate limit"),
+        ModelResponse(final_text="done", stop_reason="end_turn"),
+    ])
+    loop = AgentLoop(
+        provider=provider,
+        tools=[],
+        recovery=RecoveryConfig(
+            sleep=sleeps.append,
+            random_uniform=lambda low, high: 0,
+        ),
+    )
+
+    result = loop.run("hello")
+
+    assert result.final_text == "done"
+    assert len(provider.calls) == 2
+    assert sleeps == [0.5]
+
+
+def test_agent_loop_switches_to_fallback_model_after_overloads():
+    sleeps = []
+    provider = RecordingRequestProvider([
+        RuntimeError("HTTP 529 overloaded"),
+        RuntimeError("HTTP 529 overloaded"),
+        RuntimeError("HTTP 529 overloaded"),
+        ModelResponse(final_text="done", stop_reason="end_turn"),
+    ])
+    loop = AgentLoop(
+        provider=provider,
+        tools=[],
+        recovery=RecoveryConfig(
+            fallback_model="fallback-model",
+            sleep=sleeps.append,
+            random_uniform=lambda low, high: 0,
+        ),
+    )
+
+    result = loop.run("hello")
+
+    assert result.final_text == "done"
+    assert [call["model"] for call in provider.calls] == [
+        None,
+        None,
+        None,
+        "fallback-model",
+    ]
+    assert sleeps == [0.5, 1.0, 2.0]

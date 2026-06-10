@@ -4,6 +4,12 @@ from my_agent.core.compaction import CompactionManager
 from my_agent.core.hooks import HookEvent, HookRegistry
 from my_agent.core.memory import MemoryManager
 from my_agent.core.messages import ModelResponse
+from my_agent.core.recovery import (
+    CONTINUATION_PROMPT,
+    RecoveryConfig,
+    RecoveryState,
+    with_retry,
+)
 from my_agent.core.system_prompt import SystemPromptManager
 from my_agent.providers.base import ChatProvider
 from my_agent.tools.base import Tool, ToolResult
@@ -72,6 +78,7 @@ class AgentLoop:
         compaction: Optional[CompactionManager] = None,
         memory: Optional[MemoryManager] = None,
         system_prompt: Optional[SystemPromptManager] = None,
+        recovery: Optional[RecoveryConfig] = None,
     ):
         """初始化主循环。
 
@@ -82,6 +89,7 @@ class AgentLoop:
             compaction: 可选的上下文压缩管理器，在每次请求前预处理消息历史。
             memory:    可选的持久记忆管理器，用于请求级注入和回合结束后的记忆抽取。
             system_prompt: 可选的系统提示词管理器，用于运行时按真实状态组装 prompt。
+            recovery: 可选的错误恢复配置，用于 S11 provider retry 和 max_tokens 恢复。
         """
         self.provider = provider
         self.registry = ToolRegistry(tools)
@@ -89,6 +97,7 @@ class AgentLoop:
         self.compaction = compaction
         self.memory = memory
         self.system_prompt = system_prompt
+        self.recovery = recovery or RecoveryConfig()
         self.rounds_since_todo = 0
 
     def run(
@@ -127,6 +136,8 @@ class AgentLoop:
         if self.memory is not None:
             loaded_memories = self.memory.load_memories(messages)
             fallback_system_context = self.memory.system_memory_section()
+        recovery_state = RecoveryState()
+        max_tokens = self.recovery.default_max_tokens
         tool_defs = self.registry.definitions()
         model_turns = 0
 
@@ -158,24 +169,43 @@ class AgentLoop:
                 prompt_context = self.system_prompt.update_context(messages)
                 system_context = self.system_prompt.get_system_prompt(prompt_context)
             try:
-                response = self.provider.create_message(
-                    request_messages,
-                    tool_defs,
-                    system_context=system_context,
+                response = with_retry(
+                    lambda: self.provider.create_message(
+                        request_messages,
+                        tool_defs,
+                        system_context=system_context,
+                        max_tokens=max_tokens,
+                        model=recovery_state.current_model,
+                    ),
+                    recovery_state,
+                    self.recovery,
                 )
             except Exception as exc:
                 if (
                     self.compaction is not None
                     and self.compaction.is_prompt_too_long(exc)
+                    and not recovery_state.has_attempted_reactive_compact
                     and self.compaction.can_reactive_retry()
                 ):
                     self.compaction.record_reactive_retry()
+                    recovery_state.has_attempted_reactive_compact = True
                     messages[:] = self.compaction.reactive_compact(messages)
                     continue
                 raise
             if self.compaction is not None:
                 self.compaction.reset_reactive_retries()
             model_turns += 1
+            if response.stop_reason == "max_tokens":
+                if not recovery_state.has_escalated:
+                    max_tokens = self.recovery.escalated_max_tokens
+                    recovery_state.has_escalated = True
+                    continue
+                messages.append({"role": "assistant", "content": response.content})
+                if recovery_state.continuation_count < self.recovery.max_continuations:
+                    messages.append({"role": "user", "content": CONTINUATION_PROMPT})
+                    recovery_state.continuation_count += 1
+                    continue
+                return response
             messages.append({"role": "assistant", "content": response.content})
             if not response.tool_calls:
                 force = self.hooks.trigger(HookEvent.STOP, messages, response)
