@@ -5,6 +5,7 @@ description = "A Python Claude Code style agent harness built chapter by chapter
 requires-python = ">=3.9"
 dependencies = [
     "anthropic>=0.52.0",
+    "httpx>=0.25.0",
     "python-dotenv>=1.0.0",
 ]
 

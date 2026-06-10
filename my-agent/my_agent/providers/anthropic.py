@@ -1,6 +1,8 @@
 import os
 from typing import Any, Optional
 
+import httpx
+
 from my_agent.core.messages import ModelResponse, ToolCall
 
 
@@ -72,6 +74,8 @@ class AnthropicProvider:
 
         kwargs: dict[str, Any] = {
             "api_key": api_key or os.getenv("ANTHROPIC_API_KEY"),
+            # Windows 上 httpx 可能从系统环境继承代理配置，导致 DeepSeek TLS 握手 EOF。
+            "http_client": httpx.Client(trust_env=False),
         }
         resolved_base_url = base_url or os.getenv("ANTHROPIC_BASE_URL")
         if resolved_base_url:

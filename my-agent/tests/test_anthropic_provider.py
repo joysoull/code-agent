@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+import sys
 
 from my_agent.providers.anthropic import AnthropicProvider
 
@@ -54,3 +55,26 @@ def test_anthropic_provider_converts_text_and_tool_use_blocks():
     assert response.tool_calls[0].id == "toolu_1"
     assert response.tool_calls[0].name == "bash"
     assert response.tool_calls[0].input == {"command": "pwd"}
+
+
+def test_anthropic_provider_disables_environment_proxy(monkeypatch):
+    captured_kwargs = {}
+
+    class FakeAnthropic:
+        def __init__(self, **kwargs):
+            captured_kwargs.update(kwargs)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "anthropic",
+        SimpleNamespace(Anthropic=FakeAnthropic),
+    )
+
+    AnthropicProvider(
+        model="claude-test",
+        api_key="test-key",
+        base_url="https://api.deepseek.com/anthropic",
+    )
+
+    assert "http_client" in captured_kwargs
+    assert captured_kwargs["http_client"]._trust_env is False
