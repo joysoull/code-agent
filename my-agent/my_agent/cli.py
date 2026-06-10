@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 from my_agent.core.compaction import CompactionManager
 from my_agent.core.hooks import HookEvent, HookRegistry
 from my_agent.core.loop import AgentLoop
+from my_agent.core.memory import MemoryManager
 from my_agent.core.permissions import (
     PermissionManager,
     PermissionPolicy,
@@ -129,6 +130,14 @@ def build_loop() -> AgentLoop:
         base_url=base_url,
         system="Summarize compacted coding-agent context. Respond with text only.",
     )
+    memory_provider = AnthropicProvider(
+        model=model,
+        base_url=base_url,
+        system=(
+            "Select, extract, and consolidate durable coding-agent memories. "
+            "Respond with JSON only when asked for JSON."
+        ),
+    )
 
     def build_subagent_provider() -> AnthropicProvider:
         return AnthropicProvider(
@@ -179,6 +188,11 @@ def build_loop() -> AgentLoop:
         ],
         hooks=hooks,
         compaction=compaction,
+        memory=MemoryManager(
+            root=root,
+            selection_provider=memory_provider,
+            extraction_provider=memory_provider,
+        ),
     )
 
 
@@ -198,12 +212,12 @@ def main() -> None:
     """
     loop = build_loop()
     history = []
-    print("my-agent s08: Context Compact")
+    print("my-agent s09: Memory")
     print("输入任务，回车发送；输入 q 退出。\n")
 
     while True:
         try:
-            user_text = input("s08 >> ").strip()
+            user_text = input("s09 >> ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return

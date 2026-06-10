@@ -89,3 +89,35 @@ def test_main_reuses_history_between_prompts(monkeypatch, capsys):
     assert isinstance(loop.calls[0][1], list)
     assert loop.calls[0][1] is loop.calls[1][1]
     assert "reply:first" in capsys.readouterr().out
+
+
+def test_build_loop_configures_memory_manager(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MODEL_ID", "test-model")
+    monkeypatch.setattr(cli, "AnthropicProvider", DummyProvider)
+    monkeypatch.setattr(cli, "TerminalApprover", lambda: object())
+
+    loop = cli.build_loop()
+
+    assert loop.memory is not None
+    assert loop.memory.root == tmp_path
+    assert loop.memory.selection_provider.kwargs["system"] == (
+        "Select, extract, and consolidate durable coding-agent memories. "
+        "Respond with JSON only when asked for JSON."
+    )
+    assert loop.memory.extraction_provider is loop.memory.selection_provider
+
+
+def test_main_prints_s09_title_and_prompt(monkeypatch, capsys):
+    class RecordingLoop:
+        def run(self, user_text, messages=None):
+            return ModelResponse(final_text=f"reply:{user_text}")
+
+    inputs = iter(["q"])
+    monkeypatch.setattr(cli, "build_loop", lambda: RecordingLoop())
+    monkeypatch.setattr("builtins.input", lambda prompt: next(inputs))
+
+    cli.main()
+
+    output = capsys.readouterr().out
+    assert "my-agent s09: Memory" in output
