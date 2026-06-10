@@ -1,7 +1,10 @@
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Any, Protocol, Union
+from typing import Any, Optional, Protocol, Union
+
+from my_agent.core.messages import ToolCall
+from my_agent.tools.base import ToolResult
 
 
 class DecisionBehavior(Enum):
@@ -129,3 +132,16 @@ class PermissionManager:
             DecisionBehavior.DENY,
             f"User rejected permission request: {decision.reason}",
         )
+
+
+def permission_hook(manager: PermissionManager):
+    def hook(tool_call: ToolCall) -> Optional[ToolResult]:
+        decision = manager.check(tool_call.name, tool_call.input)
+        if decision.behavior is DecisionBehavior.DENY:
+            return ToolResult(
+                content=f"Permission denied: {decision.reason}",
+                is_error=True,
+            )
+        return None
+
+    return hook

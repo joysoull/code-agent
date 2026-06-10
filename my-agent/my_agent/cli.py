@@ -3,11 +3,54 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from my_agent.core.hooks import HookEvent, HookRegistry
 from my_agent.core.loop import AgentLoop
-from my_agent.core.permissions import PermissionManager, PermissionPolicy, TerminalApprover
+from my_agent.core.permissions import (
+    PermissionManager,
+    PermissionPolicy,
+    TerminalApprover,
+    permission_hook,
+)
 from my_agent.providers.anthropic import AnthropicProvider
+from my_agent.tools.base import ToolResult
 from my_agent.tools.bash import BashTool
 from my_agent.tools.files import EditFileTool, GlobTool, ReadFileTool, WriteFileTool
+
+
+def build_default_hooks(root: Path, permission: PermissionManager) -> HookRegistry:
+    hooks = HookRegistry()
+
+    def user_prompt_hook(user_text: str) -> None:
+        print(f"[hook] UserPromptSubmit: working in {root}")
+
+    def log_tool_hook(tool_call) -> None:
+        preview = str(tool_call.input)[:120]
+        print(f"[hook] PreToolUse: {tool_call.name} {preview}")
+
+    def large_output_hook(tool_call, result: ToolResult) -> None:
+        if len(result.content) > 100000:
+            print(f"[hook] PostToolUse: large output from {tool_call.name}")
+
+    def stop_summary_hook(messages, response) -> None:
+        tool_count = sum(
+            1
+            for message in messages
+            for item in (
+                message.get("content")
+                if isinstance(message.get("content"), list)
+                else []
+            )
+            if isinstance(item, dict) and item.get("type") == "tool_result"
+        )
+        print(f"[hook] Stop: session used {tool_count} tool calls")
+
+    # 权限作为 PreToolUse hook 注册，loop 不再直接依赖权限模块。
+    hooks.register(HookEvent.USER_PROMPT_SUBMIT, user_prompt_hook)
+    hooks.register(HookEvent.PRE_TOOL_USE, permission_hook(permission))
+    hooks.register(HookEvent.PRE_TOOL_USE, log_tool_hook)
+    hooks.register(HookEvent.POST_TOOL_USE, large_output_hook)
+    hooks.register(HookEvent.STOP, stop_summary_hook)
+    return hooks
 
 
 def build_loop() -> AgentLoop:
@@ -26,6 +69,7 @@ def build_loop() -> AgentLoop:
         policy=PermissionPolicy(workspace_root=root),
         approver=TerminalApprover(),
     )
+    hooks = build_default_hooks(root=root, permission=permission)
     return AgentLoop(
         provider=provider,
         tools=[
@@ -35,18 +79,18 @@ def build_loop() -> AgentLoop:
             EditFileTool(root=root),
             GlobTool(root=root),
         ],
-        permission=permission,
+        hooks=hooks,
     )
 
 
 def main() -> None:
     loop = build_loop()
-    print("my-agent s03: Permission")
+    print("my-agent s04: Hooks")
     print("输入任务，回车发送；输入 q 退出。\n")
 
     while True:
         try:
-            user_text = input("s03 >> ").strip()
+            user_text = input("s04 >> ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return

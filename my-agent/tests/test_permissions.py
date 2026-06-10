@@ -1,8 +1,10 @@
+from my_agent.core.messages import ToolCall
 from my_agent.core.permissions import (
     AutoApprover,
     DecisionBehavior,
     PermissionManager,
     PermissionPolicy,
+    permission_hook,
 )
 
 
@@ -94,3 +96,23 @@ def test_permission_manager_turns_accepted_ask_into_allow(tmp_path):
     decision = manager.check("bash", {"command": "rm temp.txt"})
 
     assert decision.behavior is DecisionBehavior.ALLOW
+
+
+def test_permission_hook_returns_tool_result_when_denied(tmp_path):
+    manager = PermissionManager(PermissionPolicy(tmp_path), AutoApprover(True))
+    hook = permission_hook(manager)
+
+    result = hook(ToolCall(id="toolu_1", name="bash", input={"command": "FORMAT C:"}))
+
+    assert result is not None
+    assert result.is_error is True
+    assert "permission denied" in result.content.lower()
+
+
+def test_permission_hook_allows_safe_tool_call(tmp_path):
+    manager = PermissionManager(PermissionPolicy(tmp_path), AutoApprover(True))
+    hook = permission_hook(manager)
+
+    result = hook(ToolCall(id="toolu_1", name="read_file", input={"path": "README.md"}))
+
+    assert result is None

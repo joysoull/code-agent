@@ -1,9 +1,9 @@
 from typing import Any, Optional
 
+from my_agent.core.hooks import HookEvent, HookRegistry
 from my_agent.core.messages import ModelResponse
-from my_agent.core.permissions import DecisionBehavior, PermissionManager
 from my_agent.providers.base import ChatProvider
-from my_agent.tools.base import Tool
+from my_agent.tools.base import Tool, ToolResult
 from my_agent.tools.registry import ToolRegistry
 
 
@@ -12,13 +12,14 @@ class AgentLoop:
         self,
         provider: ChatProvider,
         tools: list[Tool],
-        permission: Optional[PermissionManager] = None,
+        hooks: Optional[HookRegistry] = None,
     ):
         self.provider = provider
         self.registry = ToolRegistry(tools)
-        self.permission = permission
+        self.hooks = hooks or HookRegistry()
 
     def run(self, user_text: str) -> ModelResponse:
+        self.hooks.trigger(HookEvent.USER_PROMPT_SUBMIT, user_text)
         messages: list[dict[str, Any]] = [
             {"role": "user", "content": user_text}
         ]
@@ -28,24 +29,33 @@ class AgentLoop:
             response = self.provider.create_message(messages, tool_defs)
             messages.append({"role": "assistant", "content": response.content})
             if not response.tool_calls:
+                force = self.hooks.trigger(HookEvent.STOP, messages, response)
+                if force:
+                    messages.append({"role": "user", "content": str(force)})
+                    continue
                 return response
 
             tool_results: list[dict[str, Any]] = []
             for tool_call in response.tool_calls:
-                if self.permission is not None:
-                    decision = self.permission.check(tool_call.name, tool_call.input)
-                    if decision.behavior is DecisionBehavior.DENY:
-                        # 权限拒绝也回传给模型，方便模型换一种安全方案继续执行。
-                        tool_results.append({
-                            "type": "tool_result",
-                            "tool_use_id": tool_call.id,
-                            "content": f"Permission denied: {decision.reason}",
-                            "is_error": True,
-                        })
-                        continue
+                blocked = self.hooks.trigger(HookEvent.PRE_TOOL_USE, tool_call)
+                if blocked is not None:
+                    # hook 拦截也以 tool_result 回传，循环不关心具体是哪种扩展逻辑阻止了执行。
+                    blocked_result = (
+                        blocked
+                        if isinstance(blocked, ToolResult)
+                        else ToolResult(content=str(blocked), is_error=True)
+                    )
+                    tool_results.append({
+                        "type": "tool_result",
+                        "tool_use_id": tool_call.id,
+                        "content": blocked_result.content,
+                        "is_error": blocked_result.is_error,
+                    })
+                    continue
 
                 # s01 的核心分工：模型决定调用什么工具，harness 只负责执行并回传结果。
                 result = self.registry.run(tool_call.name, tool_call.input)
+                self.hooks.trigger(HookEvent.POST_TOOL_USE, tool_call, result)
                 tool_results.append({
                     "type": "tool_result",
                     "tool_use_id": tool_call.id,

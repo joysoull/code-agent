@@ -1,5 +1,6 @@
+from my_agent.core.hooks import HookEvent, HookRegistry
 from my_agent.core.loop import AgentLoop
-from my_agent.core.permissions import AutoApprover, PermissionManager, PermissionPolicy
+from my_agent.core.messages import ModelResponse
 from my_agent.providers.fake import FakeProvider
 from my_agent.tools.base import ToolResult
 
@@ -84,15 +85,19 @@ def test_agent_loop_executes_multiple_tool_calls_in_order():
     assert provider.messages_seen[-1]["content"][1]["content"] == "second"
 
 
-def test_agent_loop_returns_permission_denied_without_executing_tool(tmp_path):
+def test_agent_loop_pre_tool_hook_blocks_without_executing_tool():
     provider = FakeProvider.tool_then_text(
         tool_name="bash",
         tool_input={"command": "sudo reboot"},
         final_text="done",
     )
     tool = RecordingTool()
-    permission = PermissionManager(PermissionPolicy(tmp_path), AutoApprover(True))
-    loop = AgentLoop(provider=provider, tools=[tool], permission=permission)
+    hooks = HookRegistry()
+    hooks.register(
+        HookEvent.PRE_TOOL_USE,
+        lambda tool_call: ToolResult(content="Permission denied: blocked", is_error=True),
+    )
+    loop = AgentLoop(provider=provider, tools=[tool], hooks=hooks)
 
     loop.run("reboot")
 
@@ -102,16 +107,76 @@ def test_agent_loop_returns_permission_denied_without_executing_tool(tmp_path):
     assert "permission denied" in result["content"].lower()
 
 
-def test_agent_loop_executes_tool_when_permission_allows(tmp_path):
+def test_agent_loop_executes_tool_when_pre_tool_hooks_allow():
     provider = FakeProvider.tool_then_text(
         tool_name="bash",
         tool_input={"command": "rm temp.txt"},
         final_text="done",
     )
     tool = RecordingTool()
-    permission = PermissionManager(PermissionPolicy(tmp_path), AutoApprover(True))
-    loop = AgentLoop(provider=provider, tools=[tool], permission=permission)
+    hooks = HookRegistry()
+    hooks.register(HookEvent.PRE_TOOL_USE, lambda tool_call: None)
+    loop = AgentLoop(provider=provider, tools=[tool], hooks=hooks)
 
     loop.run("remove temp")
 
     assert tool.calls == [{"command": "rm temp.txt"}]
+
+
+def test_agent_loop_post_tool_hook_observes_tool_result():
+    provider = FakeProvider.tool_then_text(
+        tool_name="bash",
+        tool_input={"command": "echo ok"},
+        final_text="done",
+    )
+    tool = RecordingTool()
+    observed = []
+    hooks = HookRegistry()
+    hooks.register(
+        HookEvent.POST_TOOL_USE,
+        lambda tool_call, result: observed.append((tool_call.name, result.content)),
+    )
+    loop = AgentLoop(provider=provider, tools=[tool], hooks=hooks)
+
+    loop.run("echo")
+
+    assert observed == [("bash", "executed")]
+
+
+def test_agent_loop_user_prompt_submit_hook_receives_user_text():
+    provider = FakeProvider([ModelResponse(final_text="done")])
+    seen = []
+    hooks = HookRegistry()
+    hooks.register(HookEvent.USER_PROMPT_SUBMIT, seen.append)
+    loop = AgentLoop(provider=provider, tools=[], hooks=hooks)
+
+    loop.run("hello")
+
+    assert seen == ["hello"]
+
+
+def test_agent_loop_stop_hook_can_force_continuation_once():
+    provider = FakeProvider([
+        ModelResponse(final_text="first stop"),
+        ModelResponse(final_text="done"),
+    ])
+    calls = []
+
+    def stop_once(messages, response):
+        calls.append(response.final_text)
+        if len(calls) == 1:
+            return "continue after stop hook"
+        return None
+
+    hooks = HookRegistry()
+    hooks.register(HookEvent.STOP, stop_once)
+    loop = AgentLoop(provider=provider, tools=[], hooks=hooks)
+
+    result = loop.run("start")
+
+    assert result.final_text == "done"
+    assert calls == ["first stop", "done"]
+    assert provider.messages_seen[-1] == {
+        "role": "user",
+        "content": "continue after stop hook",
+    }

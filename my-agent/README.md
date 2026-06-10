@@ -24,7 +24,14 @@
 - `PermissionPolicy` 执行前权限判断
 - deny list 硬拒绝高风险 bash 命令
 - destructive bash 和工作区外写入触发终端审批
-- `AgentLoop` 在工具执行前统一检查权限
+
+当前 s04 已实现：
+
+- `HookRegistry` 注册和触发扩展逻辑
+- `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop` 四类 hook
+- 权限检查作为 `PreToolUse` hook 运行
+- `AgentLoop` 只负责触发 hook，不再直接依赖权限模块
+- CLI 默认注册权限、工具日志、大输出提醒和 Stop 汇总 hook
 
 ## 运行测试
 
@@ -57,4 +64,5 @@ Find all Python files
 Replace hello with hi in test.py
 Delete temporary files in the current directory
 Try to run sudo reboot
+Run FORMAT C:
 ```
