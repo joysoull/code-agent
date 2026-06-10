@@ -2,6 +2,7 @@ from typing import Any, Optional
 
 from my_agent.core.compaction import CompactionManager
 from my_agent.core.hooks import HookEvent, HookRegistry
+from my_agent.core.memory import MemoryManager
 from my_agent.core.messages import ModelResponse
 from my_agent.providers.base import ChatProvider
 from my_agent.tools.base import Tool, ToolResult
@@ -9,6 +10,36 @@ from my_agent.tools.registry import ToolRegistry
 
 
 TODO_UPDATE_REMINDER = "<reminder>Update your todos.</reminder>"
+
+
+def _copy_message(message: dict[str, Any]) -> dict[str, Any]:
+    content = message.get("content")
+    if isinstance(content, list):
+        return {
+            **message,
+            "content": [
+                dict(item) if isinstance(item, dict) else item
+                for item in content
+            ],
+        }
+    return dict(message)
+
+
+def _inject_memories_for_request(
+    messages: list[dict[str, Any]],
+    memory_turn: int,
+    loaded_memories: str,
+) -> list[dict[str, Any]]:
+    request_messages = [_copy_message(message) for message in messages]
+    if not loaded_memories:
+        return request_messages
+    if memory_turn < 0 or memory_turn >= len(request_messages):
+        return request_messages
+    target = request_messages[memory_turn]
+    if target.get("role") != "user" or not isinstance(target.get("content"), str):
+        return request_messages
+    target["content"] = f"{loaded_memories}\n\n{target['content']}"
+    return request_messages
 
 
 class AgentLoop:
@@ -34,6 +65,7 @@ class AgentLoop:
         tools: list[Tool],
         hooks: Optional[HookRegistry] = None,
         compaction: Optional[CompactionManager] = None,
+        memory: Optional[MemoryManager] = None,
     ):
         """初始化主循环。
 
@@ -42,11 +74,13 @@ class AgentLoop:
             tools:     本循环可用的工具列表，会被注册到 ToolRegistry。
             hooks:     可选的钩子注册表，用于在事件点插入拦截/扩展逻辑。
             compaction: 可选的上下文压缩管理器，在每次请求前预处理消息历史。
+            memory:    可选的持久记忆管理器，用于请求级注入和回合结束后的记忆抽取。
         """
         self.provider = provider
         self.registry = ToolRegistry(tools)
         self.hooks = hooks or HookRegistry()
         self.compaction = compaction
+        self.memory = memory
         self.rounds_since_todo = 0
 
     def run(
@@ -79,6 +113,12 @@ class AgentLoop:
         if messages is None:
             messages = []
         messages.append({"role": "user", "content": user_text})
+        memory_turn = len(messages) - 1
+        loaded_memories = ""
+        system_context = ""
+        if self.memory is not None:
+            loaded_memories = self.memory.load_memories(messages)
+            system_context = self.memory.system_memory_section()
         tool_defs = self.registry.definitions()
         model_turns = 0
 
@@ -95,11 +135,21 @@ class AgentLoop:
                 })
                 self.rounds_since_todo = 0
 
+            pre_compress = [_copy_message(message) for message in messages]
             if self.compaction is not None:
                 messages[:] = self.compaction.preprocess(messages)
 
+            request_messages = _inject_memories_for_request(
+                messages,
+                memory_turn,
+                loaded_memories,
+            )
             try:
-                response = self.provider.create_message(messages, tool_defs)
+                response = self.provider.create_message(
+                    request_messages,
+                    tool_defs,
+                    system_context=system_context,
+                )
             except Exception as exc:
                 if (
                     self.compaction is not None
@@ -119,6 +169,9 @@ class AgentLoop:
                 if force:
                     messages.append({"role": "user", "content": str(force)})
                     continue
+                if self.memory is not None:
+                    self.memory.extract_memories(pre_compress)
+                    self.memory.consolidate_memories()
                 return response
 
             tool_results: list[dict[str, Any]] = []

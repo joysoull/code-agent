@@ -362,7 +362,7 @@ class PromptTooLongProvider:
         self.calls = 0
         self.messages_seen = []
 
-    def create_message(self, messages, tools):
+    def create_message(self, messages, tools, system_context=""):
         self.calls += 1
         self.messages_seen = [dict(message) for message in messages]
         if self.calls == 1:
@@ -371,7 +371,7 @@ class PromptTooLongProvider:
 
 
 class AlwaysPromptTooLongProvider:
-    def create_message(self, messages, tools):
+    def create_message(self, messages, tools, system_context=""):
         raise RuntimeError("prompt_too_long")
 
 
@@ -493,3 +493,76 @@ def test_agent_loop_reraises_prompt_too_long_after_reactive_retry_limit():
     else:
         raise AssertionError("Expected RuntimeError")
     assert compaction.reactive_calls == 1
+
+
+class RecordingMemory:
+    def __init__(self, loaded: str = "", system: str = "memory system"):
+        self.loaded = loaded
+        self.system = system
+        self.load_calls = []
+        self.extract_calls = []
+        self.consolidate_calls = 0
+
+    def load_memories(self, messages):
+        self.load_calls.append([dict(message) for message in messages])
+        return self.loaded
+
+    def system_memory_section(self):
+        return self.system
+
+    def extract_memories(self, messages):
+        self.extract_calls.append([dict(message) for message in messages])
+        return 0
+
+    def consolidate_memories(self):
+        self.consolidate_calls += 1
+        return None
+
+
+def test_agent_loop_injects_memory_into_request_copy_only():
+    provider = FakeProvider([ModelResponse(final_text="done")])
+    memory = RecordingMemory(loaded="<relevant_memories>\nUse pytest.\n</relevant_memories>")
+    history = []
+    loop = AgentLoop(provider=provider, tools=[], memory=memory)
+
+    result = loop.run("write a test", messages=history)
+
+    assert result.final_text == "done"
+    assert provider.messages_seen[0]["content"] == (
+        "<relevant_memories>\nUse pytest.\n</relevant_memories>\n\n"
+        "write a test"
+    )
+    assert history[0] == {"role": "user", "content": "write a test"}
+    assert "<relevant_memories>" not in history[0]["content"]
+
+
+def test_agent_loop_passes_memory_system_context_to_provider():
+    provider = FakeProvider([ModelResponse(final_text="done")])
+    memory = RecordingMemory(system="Memories available:\n- [Python](python.md) - Python style")
+    loop = AgentLoop(provider=provider, tools=[], memory=memory)
+
+    loop.run("hello")
+
+    assert provider.system_contexts_seen == [
+        "Memories available:\n- [Python](python.md) - Python style"
+    ]
+
+
+def test_agent_loop_extracts_from_pre_compaction_snapshot_on_final_stop():
+    provider = FakeProvider([ModelResponse(final_text="done")])
+    memory = RecordingMemory()
+    compaction = RecordingCompaction(append_preprocessed=True)
+    loop = AgentLoop(
+        provider=provider,
+        tools=[],
+        compaction=compaction,
+        memory=memory,
+    )
+
+    loop.run("remember my shell preference")
+
+    assert provider.messages_seen[-1] == {"role": "user", "content": "preprocessed"}
+    assert memory.extract_calls == [[
+        {"role": "user", "content": "remember my shell preference"}
+    ]]
+    assert memory.consolidate_calls == 1
