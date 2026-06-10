@@ -15,6 +15,15 @@ def test_policy_denies_hard_blocked_bash_command(tmp_path):
     assert "deny list" in decision.reason.lower()
 
 
+def test_policy_denies_windows_system_destructive_command_case_insensitively(tmp_path):
+    policy = PermissionPolicy(workspace_root=tmp_path)
+
+    decision = policy.check("bash", {"command": "FORMAT C: /FS:NTFS"})
+
+    assert decision.behavior is DecisionBehavior.DENY
+    assert "deny list" in decision.reason.lower()
+
+
 def test_policy_asks_for_destructive_bash_command(tmp_path):
     policy = PermissionPolicy(workspace_root=tmp_path)
 
@@ -22,6 +31,21 @@ def test_policy_asks_for_destructive_bash_command(tmp_path):
 
     assert decision.behavior is DecisionBehavior.ASK
     assert "destructive" in decision.reason.lower()
+
+
+def test_policy_asks_for_windows_destructive_commands(tmp_path):
+    policy = PermissionPolicy(workspace_root=tmp_path)
+
+    commands = [
+        "Remove-Item temp -Recurse -Force",
+        "rmdir /s build",
+        "del temp.txt",
+    ]
+
+    for command in commands:
+        decision = policy.check("bash", {"command": command})
+        assert decision.behavior is DecisionBehavior.ASK
+        assert "destructive" in decision.reason.lower()
 
 
 def test_policy_asks_for_write_outside_workspace(tmp_path):

@@ -64,30 +64,44 @@ class PermissionPolicy:
         return PermissionDecision(DecisionBehavior.ALLOW)
 
     def _check_bash_deny_list(self, command: str) -> str:
+        normalized = command.casefold()
         deny_patterns = [
             "rm -rf /",
             "sudo",
             "shutdown",
             "reboot",
+            "restart-computer",
+            "stop-computer",
             "mkfs",
             "dd if=",
             "> /dev/sda",
             "> /dev/",
+            "format ",
+            "format.com",
+            "diskpart",
+            "bcdedit",
+            "bootrec",
         ]
         for pattern in deny_patterns:
-            if pattern in command:
+            if pattern in normalized:
                 return f"Blocked by deny list: {pattern}"
         return ""
 
     def _is_destructive_bash(self, command: str) -> bool:
+        normalized = command.casefold()
         destructive_patterns = [
             "rm ",
             "del ",
-            "Remove-Item",
+            "erase ",
+            "rmdir /s",
+            "rd /s",
+            "remove-item",
+            "remove item",
+            "reg delete",
             "> /etc/",
             "chmod 777",
         ]
-        return any(pattern in command for pattern in destructive_patterns)
+        return any(pattern in normalized for pattern in destructive_patterns)
 
     def _is_outside_workspace(self, path: str) -> bool:
         target = (self.workspace_root / path).resolve()
