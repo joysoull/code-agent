@@ -73,7 +73,7 @@ def build_loop() -> AgentLoop:
             f"Skills available:\n{skill_registry.catalog()}\n"
             "Use load_skill to get full details when a task calls for a listed skill. "
             "Use tools to solve tasks. Destructive operations require approval. "
-            "For multi-step tasks, your first tool call must be todo_write. "
+            "Before starting any multi-step task, use todo_write to plan your steps. "
             "Update status as you go. "
             "For complex sub-problems, use task to spawn a subagent."
         ),

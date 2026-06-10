@@ -274,25 +274,43 @@ def test_agent_loop_resets_todo_reminder_counter_after_todo_write():
     )
 
 
-def test_agent_loop_requires_todo_write_before_other_tools_for_multistep_tasks():
+def test_agent_loop_todo_reminder_counter_persists_between_user_prompts():
+    provider = FakeProvider([
+        ModelResponse(tool_calls=[
+            ToolCall(id="toolu_fake_1", name="echo", input={"text": "one"})
+        ]),
+        ModelResponse(final_text="first done"),
+        ModelResponse(tool_calls=[
+            ToolCall(id="toolu_fake_2", name="echo", input={"text": "two"})
+        ]),
+        ModelResponse(final_text="second done"),
+        ModelResponse(tool_calls=[
+            ToolCall(id="toolu_fake_3", name="echo", input={"text": "three"})
+        ]),
+        ModelResponse(final_text="third done"),
+        ModelResponse(final_text="fourth done"),
+    ])
+    loop = AgentLoop(provider=provider, tools=[EchoTool()])
+    history = []
+
+    loop.run("first", messages=history)
+    loop.run("second", messages=history)
+    result = loop.run("third", messages=history)
+
+    assert result.final_text == "third done"
+    assert provider.messages_seen[-1] == {
+        "role": "user",
+        "content": "<reminder>Update your todos.</reminder>",
+    }
+
+
+def test_agent_loop_allows_non_todo_tool_first_for_multistep_tasks():
     provider = FakeProvider([
         ModelResponse(tool_calls=[
             ToolCall(
                 id="toolu_fake_1",
                 name="bash",
                 input={"command": "python s05_demo_test.py"},
-            )
-        ]),
-        ModelResponse(tool_calls=[
-            ToolCall(
-                id="toolu_fake_2",
-                name="todo_write",
-                input={
-                    "todos": [
-                        {"content": "Create demo file", "status": "pending"},
-                        {"content": "Run tests", "status": "pending"},
-                    ]
-                },
             )
         ]),
         ModelResponse(final_text="done"),
@@ -303,12 +321,13 @@ def test_agent_loop_requires_todo_write_before_other_tools_for_multistep_tasks()
     result = loop.run("Create a file, then run tests")
 
     assert result.final_text == "done"
-    assert tool.calls == []
-    assert any(
-        isinstance(message["content"], list)
-        and message["content"]
-        and message["content"][0]["is_error"] is True
-        and "todo_write required" in message["content"][0]["content"]
+    assert tool.calls == [{"command": "python s05_demo_test.py"}]
+    assert all(
+        not (
+            isinstance(message["content"], list)
+            and message["content"]
+            and "todo_write required" in str(message["content"][0].get("content", ""))
+        )
         for message in provider.messages_seen
     )
 

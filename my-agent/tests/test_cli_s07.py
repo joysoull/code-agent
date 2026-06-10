@@ -39,6 +39,14 @@ def test_build_loop_registers_load_skill_and_injects_catalog(tmp_path, monkeypat
     )
     assert "Skills available:" in loop.provider.kwargs["system"]
     assert "- **code-review**: Review code for bugs." in loop.provider.kwargs["system"]
+    assert (
+        "Before starting any multi-step task, use todo_write to plan your steps."
+        in loop.provider.kwargs["system"]
+    )
+    assert (
+        "For multi-step tasks, your first tool call must be todo_write."
+        not in loop.provider.kwargs["system"]
+    )
 
 
 def test_build_loop_keeps_load_skill_out_of_subagent_tools(tmp_path, monkeypatch):

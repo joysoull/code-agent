@@ -9,27 +9,6 @@ from my_agent.tools.registry import ToolRegistry
 
 
 TODO_UPDATE_REMINDER = "<reminder>Update your todos.</reminder>"
-TODO_REQUIRED_MESSAGE = (
-    "Error: todo_write required before other tools on multi-step tasks. "
-    "Call todo_write first with pending steps."
-)
-MULTI_STEP_MARKERS = (
-    " then ",
-    " and ",
-    " after ",
-    " before ",
-    "然后",
-    "再",
-    "并",
-    "接着",
-    ";",
-    "；",
-)
-
-
-def looks_like_multistep_task(user_text: str) -> bool:
-    normalized = f" {user_text.lower()} "
-    return any(marker in normalized for marker in MULTI_STEP_MARKERS)
 
 
 class AgentLoop:
@@ -44,6 +23,7 @@ class AgentLoop:
         self.registry = ToolRegistry(tools)
         self.hooks = hooks or HookRegistry()
         self.compaction = compaction
+        self.rounds_since_todo = 0
 
     def run(
         self,
@@ -56,24 +36,20 @@ class AgentLoop:
             messages = []
         messages.append({"role": "user", "content": user_text})
         tool_defs = self.registry.definitions()
-        rounds_since_todo = 0
         model_turns = 0
-        has_todo_tool = any(tool_def["name"] == "todo_write" for tool_def in tool_defs)
-        todo_required = has_todo_tool and looks_like_multistep_task(user_text)
-        todo_used = False
 
         while True:
             if max_turns is not None and model_turns >= max_turns:
                 # 子代理可能遇到模型反复调用工具的情况，这里用轮次上限兜底。
                 return ModelResponse(final_text="Error: max turns reached")
 
-            if rounds_since_todo >= 3:
+            if self.rounds_since_todo >= 3:
                 # s05: 长任务里提醒模型更新计划，避免连续执行工具后偏离原始步骤。
                 messages.append({
                     "role": "user",
                     "content": TODO_UPDATE_REMINDER,
                 })
-                rounds_since_todo = 0
+                self.rounds_since_todo = 0
 
             if self.compaction is not None:
                 messages[:] = self.compaction.preprocess(messages)
@@ -100,26 +76,6 @@ class AgentLoop:
                     messages.append({"role": "user", "content": str(force)})
                     continue
                 return response
-
-            if (
-                todo_required
-                and not todo_used
-                and not any(tool_call.name == "todo_write" for tool_call in response.tool_calls)
-            ):
-                # s05: 对多步骤任务做一次硬约束，防止模型跳过计划直接动手。
-                messages.append({
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "tool_result",
-                            "tool_use_id": tool_call.id,
-                            "content": TODO_REQUIRED_MESSAGE,
-                            "is_error": True,
-                        }
-                        for tool_call in response.tool_calls
-                    ],
-                })
-                continue
 
             tool_results: list[dict[str, Any]] = []
             compact_called = False
@@ -163,10 +119,9 @@ class AgentLoop:
                     break
 
             if any(tool_call.name == "todo_write" for tool_call in response.tool_calls):
-                todo_used = True
-                rounds_since_todo = 0
+                self.rounds_since_todo = 0
             else:
-                rounds_since_todo += 1
+                self.rounds_since_todo += 1
 
             # tool_result 作为 user 消息回灌，下一轮模型才能基于真实环境继续推理。
             messages.append({"role": "user", "content": tool_results})

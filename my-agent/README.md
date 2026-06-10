@@ -37,10 +37,10 @@
 
 - `todo_write` 规划工具，维护当前进程内的任务列表
 - todo 状态支持 `pending`、`in_progress`、`completed`
-- 多步骤任务首次执行其他工具前必须先调用 `todo_write`，否则 harness 会返回错误 tool result 并要求先规划
+- system prompt 引导多步骤任务开始前使用 `todo_write` 做计划
 - 连续 3 轮工具调用未更新 todo 时，循环会注入 `<reminder>Update your todos.</reminder>`
 - CLI 默认工具数量为 6：`bash`、`read_file`、`write_file`、`edit_file`、`glob`、`todo_write`
-- 系统提示要求多步骤任务首个工具调用必须是 `todo_write`，并在执行过程中更新状态
+- 系统提示要求多步骤任务开始前使用 `todo_write`，并在执行过程中更新状态
 
 当前 s06 已实现：
 
@@ -48,7 +48,7 @@
 - 子代理使用全新的消息上下文，父代理只接收子代理最终摘要
 - 子代理只开放 5 个基础工具：`bash`、`read_file`、`write_file`、`edit_file`、`glob`
 - 子代理不开放 `task`，避免递归创建子代理
-- 子代理不开放 `todo_write`，避免 delegated task 被父代理的多步骤规划规则阻塞
+- 子代理不开放 `todo_write`，保持 delegated task 的上下文精简
 - 子代理和父代理共享 hook，因此权限检查、工具日志和 Stop 汇总仍然生效
 - 子代理默认最多运行 30 轮模型调用，防止无限循环
 - CLI 默认工具数量为 7：`bash`、`read_file`、`write_file`、`edit_file`、`glob`、`todo_write`、`task`
