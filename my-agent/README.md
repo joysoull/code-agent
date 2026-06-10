@@ -19,12 +19,12 @@
 
 ## 运行 CLI
 
-先在 `my-agent/.env` 中配置：
+先在 `my-agent/.env` 中配置。当前项目使用 DeepSeek 的 Anthropic-compatible 入口：
 
 ```env
 ANTHROPIC_API_KEY=...
-MODEL_ID=...
-# ANTHROPIC_BASE_URL=...
+ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic
+MODEL_ID=deepseek-v4-pro
 ```
 
 然后运行：

@@ -8,6 +8,9 @@
 # 本地 Python 虚拟环境。
 /my-agent/.venv/
 
+# 本地模型/API 密钥配置，不提交。
+/my-agent/.env
+
 # Python 运行与测试缓存。
 __pycache__/
 *.py[cod]
