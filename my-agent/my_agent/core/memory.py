@@ -106,6 +106,22 @@ def _extract_json_array(text: str) -> Any:
     return json.loads(text[start:end + 1])
 
 
+def _format_recent_messages(messages: list[dict[str, Any]], limit: int = 10) -> str:
+    recent = messages[-limit:]
+    lines: list[str] = []
+    for message in recent:
+        role = str(message.get("role", "unknown"))
+        lines.append(f"{role}: {_message_text(message)}")
+    return "\n\n".join(lines)
+
+
+def _memory_objects_from_text(text: str) -> list[dict[str, Any]]:
+    parsed = _extract_json_array(text)
+    if not isinstance(parsed, list):
+        return []
+    return [item for item in parsed if isinstance(item, dict)]
+
+
 class MemoryManager:
     def __init__(
         self,
@@ -274,3 +290,88 @@ class MemoryManager:
             "Relevant memories are injected below. Respect user preferences from memory.\n"
             "When the user says 'remember' or expresses a clear preference, extract it as a memory."
         )
+
+    def extract_memories(self, messages: list[dict[str, Any]]) -> int:
+        if self.extraction_provider is None or not messages:
+            return 0
+        try:
+            prompt = (
+                "Extract durable memories from this coding-agent conversation.\n"
+                "Return a JSON array of objects with name, type, description, and body.\n"
+                "Allowed type values: user, feedback, project, reference.\n"
+                "Return [] when there is nothing durable to remember.\n\n"
+                f"Existing memories:\n{self.read_memory_index() or '(none)'}\n\n"
+                f"Recent conversation:\n{_format_recent_messages(messages)}"
+            )
+            response = self.extraction_provider.create_message(
+                [{"role": "user", "content": prompt}],
+                tools=[],
+            )
+            written = 0
+            for item in _memory_objects_from_text(response.final_text):
+                name = str(item.get("name", "")).strip()
+                description = str(item.get("description", "")).strip()
+                body = str(item.get("body", "")).strip()
+                if not name or not description or not body:
+                    continue
+                self.write_memory_file(
+                    name=name,
+                    mem_type=str(item.get("type", "user")),
+                    description=description,
+                    body=body,
+                )
+                written += 1
+            return written
+        except Exception:
+            return 0
+
+    def consolidate_memories(self) -> Optional[int]:
+        memories = self.list_memory_files()
+        if len(memories) < self.config.consolidate_threshold:
+            return None
+        if self.extraction_provider is None:
+            return None
+        try:
+            catalog = "\n\n".join(
+                (
+                    f"Name: {memory.name}\n"
+                    f"Type: {memory.type}\n"
+                    f"Description: {memory.description}\n"
+                    f"Body:\n{memory.body}"
+                )
+                for memory in memories
+            )
+            prompt = (
+                "Consolidate these memory files into a smaller non-duplicative set.\n"
+                "Return a JSON array of objects with name, type, description, and body.\n\n"
+                f"{catalog}"
+            )
+            response = self.extraction_provider.create_message(
+                [{"role": "user", "content": prompt}],
+                tools=[],
+            )
+            objects = _memory_objects_from_text(response.final_text)
+            valid_objects = [
+                item for item in objects
+                if str(item.get("name", "")).strip()
+                and str(item.get("description", "")).strip()
+                and str(item.get("body", "")).strip()
+            ]
+            if not valid_objects:
+                return 0
+            for path in self.memory_dir.glob("*.md"):
+                if path.name != self.config.index_filename:
+                    path.unlink()
+            written = 0
+            for item in valid_objects:
+                self.write_memory_file(
+                    name=str(item.get("name", "")).strip(),
+                    mem_type=str(item.get("type", "user")),
+                    description=str(item.get("description", "")).strip(),
+                    body=str(item.get("body", "")).strip(),
+                )
+                written += 1
+            self.rebuild_index()
+            return written
+        except Exception:
+            return 0
