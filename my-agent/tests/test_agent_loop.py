@@ -293,3 +293,136 @@ def test_agent_loop_stops_when_max_turns_is_reached():
     result = loop.run("loop forever", max_turns=1)
 
     assert "max turns" in result.final_text.lower()
+
+
+class PromptTooLongProvider:
+    def __init__(self):
+        self.calls = 0
+        self.messages_seen = []
+
+    def create_message(self, messages, tools):
+        self.calls += 1
+        self.messages_seen = [dict(message) for message in messages]
+        if self.calls == 1:
+            raise RuntimeError("prompt_too_long")
+        return ModelResponse(final_text="done")
+
+
+class AlwaysPromptTooLongProvider:
+    def create_message(self, messages, tools):
+        raise RuntimeError("prompt_too_long")
+
+
+class RecordingCompaction:
+    def __init__(self, append_preprocessed: bool = False):
+        self.append_preprocessed = append_preprocessed
+        self.preprocess_calls = 0
+        self.compact_calls = []
+        self.reactive_calls = 0
+        self.reactive_retries = 0
+
+    def preprocess(self, messages):
+        self.preprocess_calls += 1
+        if self.append_preprocessed:
+            return [*messages, {"role": "user", "content": "preprocessed"}]
+        return messages
+
+    def compact_history(self, messages, focus=""):
+        self.compact_calls.append(focus)
+        return [{"role": "user", "content": "[Compacted]\n\nsummary"}]
+
+    def reactive_compact(self, messages):
+        self.reactive_calls += 1
+        return [{"role": "user", "content": "[Reactive compact]\n\nsummary"}]
+
+    def can_reactive_retry(self):
+        return self.reactive_retries < 1
+
+    def record_reactive_retry(self):
+        self.reactive_retries += 1
+
+    def reset_reactive_retries(self):
+        self.reactive_retries = 0
+
+    def is_prompt_too_long(self, exc):
+        return "prompt_too_long" in str(exc)
+
+
+def test_agent_loop_runs_compaction_before_provider_call():
+    provider = FakeProvider([ModelResponse(final_text="done")])
+    compaction = RecordingCompaction(append_preprocessed=True)
+    loop = AgentLoop(provider=provider, tools=[], compaction=compaction)
+
+    result = loop.run("hello")
+
+    assert result.final_text == "done"
+    assert compaction.preprocess_calls == 1
+    assert provider.messages_seen[-1] == {"role": "user", "content": "preprocessed"}
+
+
+def test_agent_loop_compact_tool_triggers_history_compaction():
+    provider = FakeProvider([
+        ModelResponse(
+            content=[
+                {
+                    "type": "tool_use",
+                    "id": "toolu_compact",
+                    "name": "compact",
+                    "input": {"focus": "bug"},
+                }
+            ],
+            tool_calls=[
+                ToolCall(id="toolu_compact", name="compact", input={"focus": "bug"})
+            ],
+        ),
+        ModelResponse(final_text="done"),
+    ])
+    compaction = RecordingCompaction()
+    loop = AgentLoop(
+        provider=provider,
+        tools=[StaticTool(name="compact", content="<compact requested>")],
+        compaction=compaction,
+    )
+
+    result = loop.run("please compact")
+
+    assert result.final_text == "done"
+    assert compaction.compact_calls == ["bug"]
+    assert provider.messages_seen[-3] == {
+        "role": "user",
+        "content": "[Compacted]\n\nsummary",
+    }
+    assert provider.messages_seen[-2]["role"] == "assistant"
+    assert provider.messages_seen[-2]["content"][0]["id"] == "toolu_compact"
+    assert provider.messages_seen[-1]["role"] == "user"
+    assert provider.messages_seen[-1]["content"][0]["tool_use_id"] == "toolu_compact"
+    assert "Compacted" in provider.messages_seen[-1]["content"][0]["content"]
+
+
+def test_agent_loop_reactive_compacts_and_retries_prompt_too_long():
+    provider = PromptTooLongProvider()
+    compaction = RecordingCompaction()
+    loop = AgentLoop(provider=provider, tools=[], compaction=compaction)
+
+    result = loop.run("large context")
+
+    assert result.final_text == "done"
+    assert provider.calls == 2
+    assert compaction.reactive_calls == 1
+    assert provider.messages_seen == [
+        {"role": "user", "content": "[Reactive compact]\n\nsummary"}
+    ]
+
+
+def test_agent_loop_reraises_prompt_too_long_after_reactive_retry_limit():
+    provider = AlwaysPromptTooLongProvider()
+    compaction = RecordingCompaction()
+    loop = AgentLoop(provider=provider, tools=[], compaction=compaction)
+
+    try:
+        loop.run("large context")
+    except RuntimeError as exc:
+        assert "prompt_too_long" in str(exc)
+    else:
+        raise AssertionError("Expected RuntimeError")
+    assert compaction.reactive_calls == 1
