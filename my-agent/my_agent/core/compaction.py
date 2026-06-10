@@ -12,19 +12,21 @@ from my_agent.providers.base import ChatProvider
 
 
 COMPACT_TOOL_RESULT = "<compact requested>"
-TOOL_RESULT_COMPACTED = "[tool result compacted]"
+TOOL_RESULT_COMPACTED = "[Earlier tool result compacted. Re-run if needed.]"
 
 
 @dataclass(frozen=True)
 class CompactionConfig:
-    transcript_dir: Path = Path(".my-agent/transcripts")
-    large_tool_result_chars: int = 100_000
-    snip_keep_first: int = 4
-    snip_keep_recent: int = 12
-    micro_keep_recent_tool_results: int = 4
-    compact_trigger_chars: int = 120_000
-    reactive_trigger_chars: int = 80_000
-    max_auto_failures: int = 2
+    transcript_dir: Path = Path(".transcripts")
+    tool_results_dir: Path = Path(".task_outputs/tool-results")
+    tool_result_budget_bytes: int = 200_000
+    persist_threshold_chars: int = 30_000
+    persisted_preview_chars: int = 2_000
+    snip_max_messages: int = 50
+    snip_keep_head: int = 3
+    micro_keep_recent_tool_results: int = 3
+    compact_trigger_chars: int = 50_000
+    max_auto_failures: int = 3
     reactive_tail_messages: int = 5
     max_reactive_retries: int = 1
 
@@ -87,31 +89,63 @@ def _safe_tool_result_filename(tool_use_id: str) -> str:
 
 
 def _persist_large_output(tool_use_id: str, content: str, config: CompactionConfig) -> Path:
-    output_dir = config.transcript_dir / "tool-results"
+    output_dir = config.tool_results_dir
     output_dir.mkdir(parents=True, exist_ok=True)
     path = output_dir / _safe_tool_result_filename(tool_use_id)
-    counter = 2
-    while path.exists():
-        path = output_dir / f"{path.stem}-{counter}{path.suffix}"
-        counter += 1
-    path.write_text(content, encoding="utf-8")
+    if not path.exists():
+        path.write_text(content, encoding="utf-8")
     return path
+
+
+def _persisted_output_marker(path: Path, content: str, config: CompactionConfig) -> str:
+    return (
+        "<persisted-output>\n"
+        f"Full output: {path}\n"
+        "Preview:\n"
+        f"{content[:config.persisted_preview_chars]}\n"
+        "</persisted-output>"
+    )
 
 
 def tool_result_budget(
     messages: list[dict[str, Any]],
     config: CompactionConfig,
 ) -> list[dict[str, Any]]:
-    compacted: list[dict[str, Any]] = []
-    for message in messages:
-        copied = _copy_message(message)
-        for block in _tool_result_blocks(copied):
-            content = block.get("content", "")
-            if isinstance(content, str) and len(content) > config.large_tool_result_chars:
-                tool_use_id = str(block.get("tool_use_id", "tool_result"))
-                saved_path = _persist_large_output(tool_use_id, content, config)
-                block["content"] = f"[large tool output saved to {saved_path}]"
-        compacted.append(copied)
+    compacted = [_copy_message(message) for message in messages]
+    if not compacted:
+        return compacted
+
+    last_message = compacted[-1]
+    if last_message.get("role") != "user":
+        return compacted
+
+    blocks = [
+        block
+        for block in _tool_result_blocks(last_message)
+        if isinstance(block.get("content"), str)
+    ]
+    total = sum(len(str(block.get("content", ""))) for block in blocks)
+    if total <= config.tool_result_budget_bytes:
+        return compacted
+
+    def current_total() -> int:
+        return sum(len(str(block.get("content", ""))) for block in blocks)
+
+    ranked = sorted(
+        blocks,
+        key=lambda block: len(str(block.get("content", ""))),
+        reverse=True,
+    )
+    for block in ranked:
+        if total <= config.tool_result_budget_bytes:
+            break
+        content = str(block.get("content", ""))
+        if len(content) <= config.persist_threshold_chars:
+            continue
+        tool_use_id = str(block.get("tool_use_id", "tool_result"))
+        saved_path = _persist_large_output(tool_use_id, content, config)
+        block["content"] = _persisted_output_marker(saved_path, content, config)
+        total = current_total()
     return compacted
 
 
@@ -119,11 +153,12 @@ def snip_compact(
     messages: list[dict[str, Any]],
     config: CompactionConfig,
 ) -> list[dict[str, Any]]:
-    if len(messages) <= config.snip_keep_first + config.snip_keep_recent:
+    if len(messages) <= config.snip_max_messages:
         return [_copy_message(message) for message in messages]
 
-    first_end = config.snip_keep_first
-    recent_start = max(first_end, len(messages) - config.snip_keep_recent)
+    first_end = config.snip_keep_head
+    recent_count = max(0, config.snip_max_messages - config.snip_keep_head)
+    recent_start = max(first_end, len(messages) - recent_count)
     if (
         first_end > 0
         and first_end < len(messages)
@@ -144,52 +179,33 @@ def snip_compact(
     if first_end >= recent_start:
         return [_copy_message(message) for message in messages]
 
+    snipped_count = recent_start - first_end
+    if snipped_count <= 0:
+        return [_copy_message(message) for message in messages]
+
     first = [_copy_message(message) for message in messages[:first_end]]
     recent = [_copy_message(message) for message in messages[recent_start:]]
-    middle = messages[first_end:recent_start]
-
-    preserved: list[dict[str, Any]] = []
-    snipped_count = 0
-    index = 0
-    while index < len(middle):
-        message = middle[index]
-        tool_uses = _tool_use_blocks(message)
-        if (
-            tool_uses
-            and index + 1 < len(middle)
-            and _is_matching_tool_result(middle[index + 1], str(tool_uses[0].get("id")))
-        ):
-            preserved.append(_copy_message(message))
-            preserved.append(_copy_message(middle[index + 1]))
-            index += 2
-            continue
-        snipped_count += 1
-        index += 1
-
-    marker = []
-    if snipped_count:
-        marker.append({
-            "role": "user",
-            "content": f"[snip compacted {snipped_count} older messages]",
-        })
-    return first + marker + preserved + recent
+    marker = [{
+        "role": "user",
+        "content": f"[snipped {snipped_count} messages]",
+    }]
+    return first + marker + recent
 
 
 def micro_compact(
     messages: list[dict[str, Any]],
     config: CompactionConfig,
 ) -> list[dict[str, Any]]:
-    tool_result_indexes = [
-        index
-        for index, message in enumerate(messages)
-        if is_tool_result_message(message)
-    ]
-    keep = set(tool_result_indexes[-config.micro_keep_recent_tool_results:])
+    tool_result_count = sum(len(_tool_result_blocks(message)) for message in messages)
+    keep_after = max(0, tool_result_count - config.micro_keep_recent_tool_results)
     compacted: list[dict[str, Any]] = []
-    for index, message in enumerate(messages):
+    seen_tool_results = 0
+    for message in messages:
         copied = _copy_message(message)
-        if index not in keep:
-            for block in _tool_result_blocks(copied):
+        for block in _tool_result_blocks(copied):
+            seen_tool_results += 1
+            content = block.get("content", "")
+            if seen_tool_results <= keep_after and len(str(content)) > 120:
                 block["content"] = TOOL_RESULT_COMPACTED
         compacted.append(copied)
     return compacted
@@ -214,10 +230,10 @@ class CompactionManager:
 
     @property
     def tool_results_dir(self) -> Path:
-        return self.root / ".task_outputs"
+        return self.root / ".task_outputs" / "tool-results"
 
     def preprocess(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        output_config = replace(self.config, transcript_dir=self.tool_results_dir)
+        output_config = replace(self.config, tool_results_dir=self.tool_results_dir)
         processed = tool_result_budget(messages, output_config)
         processed = snip_compact(processed, self.config)
         processed = micro_compact(processed, self.config)

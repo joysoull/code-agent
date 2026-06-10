@@ -48,8 +48,10 @@ def test_estimate_size_counts_message_text():
 
 def test_tool_result_budget_persists_large_output_and_keeps_tool_pair(tmp_path):
     config = CompactionConfig(
-        transcript_dir=tmp_path,
-        large_tool_result_chars=20,
+        tool_results_dir=tmp_path,
+        tool_result_budget_bytes=20,
+        persist_threshold_chars=5,
+        persisted_preview_chars=12,
     )
     long_output = "abcdef" * 10
     messages = [
@@ -63,16 +65,18 @@ def test_tool_result_budget_persists_large_output_and_keeps_tool_pair(tmp_path):
     assert compacted[1] == messages[1]
     result_block = compacted[2]["content"][0]
     assert result_block["tool_use_id"] == "toolu_1"
-    assert result_block["content"].startswith("[large tool output saved to ")
-    saved_path = Path(result_block["content"].split("saved to ", 1)[1].rstrip("]"))
+    assert result_block["content"].startswith("<persisted-output>")
+    saved_path = Path(result_block["content"].split("Full output: ", 1)[1].splitlines()[0])
     assert saved_path.exists()
     assert saved_path.read_text(encoding="utf-8") == long_output
+    assert "Preview:\nabcdefabcdef" in result_block["content"]
 
 
 def test_tool_result_budget_sanitizes_persisted_filename(tmp_path):
     config = CompactionConfig(
-        transcript_dir=tmp_path,
-        large_tool_result_chars=5,
+        tool_results_dir=tmp_path,
+        tool_result_budget_bytes=5,
+        persist_threshold_chars=5,
     )
     messages = [
         assistant_tool_use("../bad id"),
@@ -83,19 +87,103 @@ def test_tool_result_budget_sanitizes_persisted_filename(tmp_path):
 
     result_text = compacted[1]["content"][0]["content"]
     assert ".." not in result_text
-    assert "/" not in Path(result_text.rstrip("]").split("saved to ", 1)[1]).name
+    assert "/" not in Path(result_text.split("Full output: ", 1)[1].splitlines()[0]).name
+
+
+def test_compaction_config_defaults_match_s08_tutorial():
+    config = CompactionConfig()
+
+    assert config.compact_trigger_chars == 50_000
+    assert config.tool_result_budget_bytes == 200_000
+    assert config.persist_threshold_chars == 30_000
+    assert config.persisted_preview_chars == 2_000
+    assert config.snip_max_messages == 50
+    assert config.snip_keep_head == 3
+    assert config.micro_keep_recent_tool_results == 3
+    assert config.max_auto_failures == 3
+
+
+def test_tool_result_budget_only_processes_last_user_message(tmp_path):
+    config = CompactionConfig(
+        tool_results_dir=tmp_path,
+        tool_result_budget_bytes=60,
+        persist_threshold_chars=20,
+        persisted_preview_chars=5,
+    )
+    messages = [
+        user_tool_result("old", "o" * 80),
+        {"role": "assistant", "content": "middle"},
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "large",
+                    "content": "x" * 80,
+                    "is_error": False,
+                },
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "small",
+                    "content": "tiny",
+                    "is_error": False,
+                },
+            ],
+        },
+    ]
+
+    compacted = tool_result_budget(messages, config)
+
+    assert compacted[0]["content"][0]["content"] == "o" * 80
+    large_result = compacted[-1]["content"][0]["content"]
+    assert large_result.startswith("<persisted-output>")
+    assert "Preview:\nxxxxx" in large_result
+    assert compacted[-1]["content"][1]["content"] == "tiny"
+
+
+def test_tool_result_budget_recalculates_total_after_each_persist(tmp_path):
+    config = CompactionConfig(
+        tool_results_dir=tmp_path,
+        tool_result_budget_bytes=41_000,
+        persist_threshold_chars=20,
+        persisted_preview_chars=2_000,
+    )
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "first",
+                    "content": "x" * 40_000,
+                    "is_error": False,
+                },
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "second",
+                    "content": "y" * 40_000,
+                    "is_error": False,
+                },
+            ],
+        },
+    ]
+
+    compacted = tool_result_budget(messages, config)
+
+    assert compacted[0]["content"][0]["content"].startswith("<persisted-output>")
+    assert compacted[0]["content"][1]["content"].startswith("<persisted-output>")
 
 
 def test_snip_compact_keeps_first_and_recent_messages():
     messages = [{"role": "user", "content": f"message {index}"} for index in range(8)]
-    config = CompactionConfig(snip_keep_first=2, snip_keep_recent=3)
+    config = CompactionConfig(snip_max_messages=5, snip_keep_head=2)
 
     compacted = snip_compact(messages, config)
 
     assert compacted[0]["content"] == "message 0"
     assert compacted[1]["content"] == "message 1"
     assert compacted[2]["role"] == "user"
-    assert "[snip compacted 3 older messages]" in compacted[2]["content"]
+    assert "[snipped 3 messages]" in compacted[2]["content"]
     assert [message["content"] for message in compacted[-3:]] == [
         "message 5",
         "message 6",
@@ -103,19 +191,22 @@ def test_snip_compact_keeps_first_and_recent_messages():
     ]
 
 
-def test_snip_compact_does_not_split_tool_use_from_result():
+def test_snip_compact_snips_complete_middle_tool_pair_together():
     messages = [
         {"role": "user", "content": "start"},
         assistant_tool_use("toolu_1"),
         user_tool_result("toolu_1", "result"),
         {"role": "user", "content": "end"},
     ]
-    config = CompactionConfig(snip_keep_first=1, snip_keep_recent=1)
+    config = CompactionConfig(snip_max_messages=2, snip_keep_head=1)
 
     compacted = snip_compact(messages, config)
 
-    assert compacted[1] == messages[1]
-    assert compacted[2] == messages[2]
+    assert compacted == [
+        {"role": "user", "content": "start"},
+        {"role": "user", "content": "[snipped 2 messages]"},
+        {"role": "user", "content": "end"},
+    ]
 
 
 def test_snip_compact_keeps_tool_pair_across_head_boundary():
@@ -126,7 +217,7 @@ def test_snip_compact_keeps_tool_pair_across_head_boundary():
         {"role": "user", "content": "middle"},
         {"role": "user", "content": "tail"},
     ]
-    config = CompactionConfig(snip_keep_first=2, snip_keep_recent=1)
+    config = CompactionConfig(snip_max_messages=3, snip_keep_head=2)
 
     compacted = snip_compact(messages, config)
 
@@ -142,7 +233,7 @@ def test_snip_compact_keeps_tool_pair_across_tail_boundary():
         user_tool_result("toolu_1", "result"),
         {"role": "user", "content": "tail"},
     ]
-    config = CompactionConfig(snip_keep_first=1, snip_keep_recent=2)
+    config = CompactionConfig(snip_max_messages=3, snip_keep_head=1)
 
     compacted = snip_compact(messages, config)
 
@@ -151,9 +242,10 @@ def test_snip_compact_keeps_tool_pair_across_tail_boundary():
 
 
 def test_micro_compact_replaces_old_tool_results_with_short_markers():
+    first_result = "first result " * 20
     messages = [
         assistant_tool_use("toolu_1"),
-        user_tool_result("toolu_1", "first result"),
+        user_tool_result("toolu_1", first_result),
         assistant_tool_use("toolu_2"),
         user_tool_result("toolu_2", "second result"),
     ]
@@ -161,8 +253,30 @@ def test_micro_compact_replaces_old_tool_results_with_short_markers():
 
     compacted = micro_compact(messages, config)
 
-    assert compacted[1]["content"][0]["content"] == "[tool result compacted]"
+    assert compacted[1]["content"][0]["content"] == (
+        "[Earlier tool result compacted. Re-run if needed.]"
+    )
     assert compacted[3]["content"][0]["content"] == "second result"
+
+
+def test_micro_compact_tutorial_defaults_keep_recent_three_and_skip_short_results():
+    messages = [
+        user_tool_result("toolu_1", "x" * 200),
+        user_tool_result("toolu_2", "short"),
+        user_tool_result("toolu_3", "y" * 200),
+        user_tool_result("toolu_4", "z" * 200),
+        user_tool_result("toolu_5", "w" * 200),
+    ]
+
+    compacted = micro_compact(messages, CompactionConfig())
+
+    assert compacted[0]["content"][0]["content"] == (
+        "[Earlier tool result compacted. Re-run if needed.]"
+    )
+    assert compacted[1]["content"][0]["content"] == "short"
+    assert compacted[2]["content"][0]["content"] == "y" * 200
+    assert compacted[3]["content"][0]["content"] == "z" * 200
+    assert compacted[4]["content"][0]["content"] == "w" * 200
 
 
 def test_compact_history_writes_transcript_and_uses_summary_provider(tmp_path):
@@ -191,9 +305,11 @@ def test_compact_history_uses_empty_summary_placeholder(tmp_path):
 def test_preprocess_runs_budget_snip_micro_then_auto_compact(tmp_path):
     summary_provider = FakeProvider([ModelResponse(final_text="auto summary")])
     config = CompactionConfig(
-        large_tool_result_chars=20,
-        snip_keep_first=2,
-        snip_keep_recent=3,
+        tool_result_budget_bytes=40,
+        persist_threshold_chars=20,
+        persisted_preview_chars=10,
+        snip_max_messages=5,
+        snip_keep_head=2,
         micro_keep_recent_tool_results=1,
         compact_trigger_chars=100,
     )
@@ -202,9 +318,9 @@ def test_preprocess_runs_budget_snip_micro_then_auto_compact(tmp_path):
         {"role": "user", "content": "start"},
         user_tool_result("big-old", "x" * 80),
         {"role": "assistant", "content": [{"type": "text", "text": "middle"}]},
-        user_tool_result("recent", "y" * 80),
+        {"role": "user", "content": "middle user"},
         {"role": "assistant", "content": [{"type": "text", "text": "tail"}]},
-        {"role": "user", "content": "tail user"},
+        user_tool_result("recent", "y" * 80),
     ]
 
     result = manager.preprocess(messages)
@@ -257,11 +373,12 @@ class FailingSummaryProvider:
 
 def test_preprocess_skips_auto_compact_after_consecutive_failures(tmp_path):
     summary_provider = FailingSummaryProvider()
-    config = CompactionConfig(compact_trigger_chars=1, max_auto_failures=2)
+    config = CompactionConfig(compact_trigger_chars=1, max_auto_failures=3)
     manager = CompactionManager(root=tmp_path, summary_provider=summary_provider, config=config)
     messages = [{"role": "user", "content": "large enough"}]
 
     assert manager.preprocess(messages) == messages
     assert manager.preprocess(messages) == messages
     assert manager.preprocess(messages) == messages
-    assert summary_provider.calls == 2
+    assert manager.preprocess(messages) == messages
+    assert summary_provider.calls == 3

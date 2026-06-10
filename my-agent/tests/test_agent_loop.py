@@ -156,6 +156,37 @@ def test_agent_loop_user_prompt_submit_hook_receives_user_text():
     assert seen == ["hello"]
 
 
+def test_agent_loop_reuses_persistent_history_between_user_prompts():
+    provider = FakeProvider([
+        ModelResponse(final_text="first"),
+        ModelResponse(final_text="second"),
+    ])
+    loop = AgentLoop(provider=provider, tools=[])
+    history = []
+
+    first = loop.run("first prompt", messages=history)
+    assert first.final_text == "first"
+    assert history == [
+        {"role": "user", "content": "first prompt"},
+        {"role": "assistant", "content": []},
+    ]
+
+    second = loop.run("second prompt", messages=history)
+
+    assert second.final_text == "second"
+    assert provider.messages_seen == [
+        {"role": "user", "content": "first prompt"},
+        {"role": "assistant", "content": []},
+        {"role": "user", "content": "second prompt"},
+    ]
+    assert history == [
+        {"role": "user", "content": "first prompt"},
+        {"role": "assistant", "content": []},
+        {"role": "user", "content": "second prompt"},
+        {"role": "assistant", "content": []},
+    ]
+
+
 def test_agent_loop_stop_hook_can_force_continuation_once():
     provider = FakeProvider([
         ModelResponse(final_text="first stop"),
@@ -388,15 +419,20 @@ def test_agent_loop_compact_tool_triggers_history_compaction():
 
     assert result.final_text == "done"
     assert compaction.compact_calls == ["bug"]
-    assert provider.messages_seen[-3] == {
-        "role": "user",
-        "content": "[Compacted]\n\nsummary",
-    }
-    assert provider.messages_seen[-2]["role"] == "assistant"
-    assert provider.messages_seen[-2]["content"][0]["id"] == "toolu_compact"
-    assert provider.messages_seen[-1]["role"] == "user"
-    assert provider.messages_seen[-1]["content"][0]["tool_use_id"] == "toolu_compact"
-    assert "Compacted" in provider.messages_seen[-1]["content"][0]["content"]
+    assert provider.messages_seen == [
+        {"role": "user", "content": "[Compacted]\n\nsummary"},
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "toolu_compact",
+                    "content": "[Compacted. Conversation history has been summarized.]",
+                    "is_error": False,
+                }
+            ],
+        },
+    ]
 
 
 def test_agent_loop_reactive_compacts_and_retries_prompt_too_long():

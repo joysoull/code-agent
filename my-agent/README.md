@@ -64,9 +64,13 @@
 
 当前 s08 已实现：
 
-- `CompactionManager` 在模型调用前执行轻量上下文压缩：大工具输出落盘、旧消息 snip、旧 tool result micro compact
-- 超过上下文阈值时，使用独立 summary provider 把历史压缩为 `[Compacted]` 摘要消息
-- `compact` 工具支持模型主动请求压缩，并保留触发压缩的 `tool_use` / `tool_result` 配对
+- CLI 在进程内维护长期 `history`，每次用户输入都复用同一份消息列表
+- `CompactionManager` 在模型调用前按新版教程顺序执行四层压缩：`tool_result_budget` -> `snip_compact` -> `micro_compact` -> `compact_history`
+- `tool_result_budget` 只检查最后一条 user/tool_result 消息；当 tool result 总量超过 200KB 时，把超过 30KB 的大结果写入 `.task_outputs/tool-results/*.txt`，上下文中保留 2KB preview
+- `snip_compact` 在消息数超过 50 时保留头 3 条和最近 47 条，并保护 `tool_use` / `tool_result` 配对边界
+- `micro_compact` 保留最近 3 条 tool result，只把更早且超过 120 字符的结果替换成短 marker
+- 历史超过 50K 字符时，使用独立 summary provider 把历史压缩为 `[Compacted]` 摘要消息
+- `compact` 工具支持模型主动请求压缩，压缩后返回固定 tool result marker 并用摘要上下文开始新一轮
 - provider 抛出 `prompt_too_long` 或 `too many tokens` 时，loop 会执行一次 `[Reactive compact]` 后重试
 - 转录写入 `.transcripts/*.jsonl`，大工具输出写入 `.task_outputs/tool-results/*.txt`
 - 子代理不开放 `compact`，保持 delegated task 的上下文边界清晰

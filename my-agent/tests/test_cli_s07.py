@@ -1,4 +1,5 @@
 from my_agent import cli
+from my_agent.core.messages import ModelResponse
 
 
 class DummyProvider:
@@ -57,3 +58,26 @@ def test_build_loop_keeps_load_skill_out_of_subagent_tools(tmp_path, monkeypatch
         "edit_file",
         "glob",
     ]
+
+
+def test_main_reuses_history_between_prompts(monkeypatch, capsys):
+    class RecordingLoop:
+        def __init__(self):
+            self.calls = []
+
+        def run(self, user_text, messages=None):
+            self.calls.append((user_text, messages))
+            return ModelResponse(final_text=f"reply:{user_text}")
+
+    loop = RecordingLoop()
+    inputs = iter(["first", "second", "q"])
+    monkeypatch.setattr(cli, "build_loop", lambda: loop)
+    monkeypatch.setattr("builtins.input", lambda prompt: next(inputs))
+
+    cli.main()
+
+    assert loop.calls[0][0] == "first"
+    assert loop.calls[1][0] == "second"
+    assert isinstance(loop.calls[0][1], list)
+    assert loop.calls[0][1] is loop.calls[1][1]
+    assert "reply:first" in capsys.readouterr().out

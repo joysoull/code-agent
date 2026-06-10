@@ -1,6 +1,6 @@
 from typing import Any, Optional
 
-from my_agent.core.compaction import COMPACT_TOOL_RESULT, CompactionManager
+from my_agent.core.compaction import CompactionManager
 from my_agent.core.hooks import HookEvent, HookRegistry
 from my_agent.core.messages import ModelResponse
 from my_agent.providers.base import ChatProvider
@@ -45,11 +45,16 @@ class AgentLoop:
         self.hooks = hooks or HookRegistry()
         self.compaction = compaction
 
-    def run(self, user_text: str, max_turns: Optional[int] = None) -> ModelResponse:
+    def run(
+        self,
+        user_text: str,
+        max_turns: Optional[int] = None,
+        messages: Optional[list[dict[str, Any]]] = None,
+    ) -> ModelResponse:
         self.hooks.trigger(HookEvent.USER_PROMPT_SUBMIT, user_text)
-        messages: list[dict[str, Any]] = [
-            {"role": "user", "content": user_text}
-        ]
+        if messages is None:
+            messages = []
+        messages.append({"role": "user", "content": user_text})
         tool_defs = self.registry.definitions()
         rounds_since_todo = 0
         model_turns = 0
@@ -71,7 +76,7 @@ class AgentLoop:
                 rounds_since_todo = 0
 
             if self.compaction is not None:
-                messages = self.compaction.preprocess(messages)
+                messages[:] = self.compaction.preprocess(messages)
 
             try:
                 response = self.provider.create_message(messages, tool_defs)
@@ -82,7 +87,7 @@ class AgentLoop:
                     and self.compaction.can_reactive_retry()
                 ):
                     self.compaction.record_reactive_retry()
-                    messages = self.compaction.reactive_compact(messages)
+                    messages[:] = self.compaction.reactive_compact(messages)
                     continue
                 raise
             if self.compaction is not None:
@@ -117,6 +122,7 @@ class AgentLoop:
                 continue
 
             tool_results: list[dict[str, Any]] = []
+            compact_called = False
             for tool_call in response.tool_calls:
                 blocked = self.hooks.trigger(HookEvent.PRE_TOOL_USE, tool_call)
                 if blocked is not None:
@@ -136,19 +142,14 @@ class AgentLoop:
 
                 # s01 的核心分工：模型决定调用什么工具，harness 只负责执行并回传结果。
                 if tool_call.name == "compact" and self.compaction is not None:
-                    current_assistant_message = messages[-1]
-                    compacted_messages = self.compaction.compact_history(
-                        messages[:-1],
+                    messages[:] = self.compaction.compact_history(
+                        messages,
                         focus=str(tool_call.input.get("focus", "")),
                     )
-                    messages = compacted_messages + [current_assistant_message]
                     result = ToolResult(
-                        content=(
-                            compacted_messages[0]["content"]
-                            if compacted_messages
-                            else COMPACT_TOOL_RESULT
-                        )
+                        content="[Compacted. Conversation history has been summarized.]"
                     )
+                    compact_called = True
                 else:
                     result = self.registry.run(tool_call.name, tool_call.input)
                 self.hooks.trigger(HookEvent.POST_TOOL_USE, tool_call, result)
@@ -158,6 +159,8 @@ class AgentLoop:
                     "content": result.content,
                     "is_error": result.is_error,
                 })
+                if compact_called:
+                    break
 
             if any(tool_call.name == "todo_write" for tool_call in response.tool_calls):
                 todo_used = True

@@ -138,6 +138,7 @@ def build_loop() -> AgentLoop:
 
 def main() -> None:
     loop = build_loop()
+    history = []
     print("my-agent s08: Context Compact")
     print("输入任务，回车发送；输入 q 退出。\n")
 
@@ -150,7 +151,7 @@ def main() -> None:
         if user_text.lower() in {"", "q", "quit", "exit"}:
             return
 
-        result = loop.run(user_text)
+        result = loop.run(user_text, messages=history)
         if result.final_text:
             print(result.final_text)
 
