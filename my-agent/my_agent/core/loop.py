@@ -28,6 +28,7 @@ def _copy_message(message: dict[str, Any]) -> dict[str, Any]:
 def _inject_memories_for_request(
     messages: list[dict[str, Any]],
     memory_turn: int,
+    original_user_text: str,
     loaded_memories: str,
 ) -> list[dict[str, Any]]:
     request_messages = [_copy_message(message) for message in messages]
@@ -36,7 +37,10 @@ def _inject_memories_for_request(
     if memory_turn < 0 or memory_turn >= len(request_messages):
         return request_messages
     target = request_messages[memory_turn]
-    if target.get("role") != "user" or not isinstance(target.get("content"), str):
+    if (
+        target.get("role") != "user"
+        or target.get("content") != original_user_text
+    ):
         return request_messages
     target["content"] = f"{loaded_memories}\n\n{target['content']}"
     return request_messages
@@ -142,6 +146,7 @@ class AgentLoop:
             request_messages = _inject_memories_for_request(
                 messages,
                 memory_turn,
+                user_text,
                 loaded_memories,
             )
             try:

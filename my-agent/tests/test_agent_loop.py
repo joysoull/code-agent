@@ -566,3 +566,26 @@ def test_agent_loop_extracts_from_pre_compaction_snapshot_on_final_stop():
         {"role": "user", "content": "remember my shell preference"}
     ]]
     assert memory.consolidate_calls == 1
+
+
+def test_agent_loop_skips_memory_injection_when_compaction_replaces_current_turn():
+    class ReplacingCompaction(RecordingCompaction):
+        def preprocess(self, messages):
+            self.preprocess_calls += 1
+            return [{"role": "user", "content": "[Compacted]\n\nsummary"}]
+
+    provider = FakeProvider([ModelResponse(final_text="done")])
+    memory = RecordingMemory(loaded="<relevant_memories>\nUse pytest.\n</relevant_memories>")
+    compaction = ReplacingCompaction()
+    loop = AgentLoop(
+        provider=provider,
+        tools=[],
+        compaction=compaction,
+        memory=memory,
+    )
+
+    loop.run("write a test")
+
+    assert provider.messages_seen == [
+        {"role": "user", "content": "[Compacted]\n\nsummary"},
+    ]

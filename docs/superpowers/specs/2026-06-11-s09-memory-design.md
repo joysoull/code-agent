@@ -220,6 +220,8 @@ CLI tests:
 
 Full verification remains:
 
+Run from the `my-agent` directory:
+
 ```powershell
 & 'D:\ai-project\code-agent\my-agent\.venv\Scripts\python.exe' -m pytest
 git diff --check
