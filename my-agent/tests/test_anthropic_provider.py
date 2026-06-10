@@ -78,3 +78,24 @@ def test_anthropic_provider_disables_environment_proxy(monkeypatch):
 
     assert "http_client" in captured_kwargs
     assert captured_kwargs["http_client"]._trust_env is False
+
+
+def test_anthropic_provider_appends_request_scoped_system_context():
+    client = FakeClient()
+    provider = AnthropicProvider(
+        model="claude-test",
+        client=client,
+        system="base system",
+    )
+
+    provider.create_message(
+        messages=[{"role": "user", "content": "hello"}],
+        tools=[],
+        system_context="Memories available:\n- [Python](python.md) - Python style",
+    )
+
+    assert client.messages.calls[0]["system"] == (
+        "base system\n\n"
+        "Memories available:\n- [Python](python.md) - Python style"
+    )
+    assert provider.system == "base system"

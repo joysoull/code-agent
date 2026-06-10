@@ -332,6 +332,18 @@ def test_agent_loop_allows_non_todo_tool_first_for_multistep_tasks():
     )
 
 
+def test_fake_provider_records_system_context():
+    provider = FakeProvider([ModelResponse(final_text="done")])
+
+    provider.create_message(
+        [{"role": "user", "content": "hello"}],
+        [],
+        system_context="memory context",
+    )
+
+    assert provider.system_contexts_seen == ["memory context"]
+
+
 def test_agent_loop_stops_when_max_turns_is_reached():
     provider = FakeProvider([
         ModelResponse(tool_calls=[

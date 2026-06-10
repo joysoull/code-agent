@@ -46,6 +46,7 @@ class AnthropicProvider:
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
+        system_context: str = "",
     ) -> ModelResponse:
         """向 Anthropic API 发送对话请求，并标准化返回结果。
 
@@ -58,14 +59,18 @@ class AnthropicProvider:
         Args:
             messages: 消息列表，角色与内容格式需符合 Anthropic Messages API 要求。
             tools: 工具描述列表，Anthropic 工具定义格式。
+            system_context: 本次请求追加到 system prompt 的临时上下文。
 
         Returns:
             ModelResponse: 包含原始内容块、工具调用列表及拼接后的最终文本。
         """
         # provider 边界负责格式适配：loop 只认识内部结构，不直接依赖 Anthropic SDK。
+        request_system = self.system
+        if system_context:
+            request_system = f"{self.system}\n\n{system_context}"
         response = self.client.messages.create(
             model=self.model,
-            system=self.system,
+            system=request_system,
             messages=messages,
             tools=tools,
             max_tokens=8000,
