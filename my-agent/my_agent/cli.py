@@ -15,6 +15,7 @@ from my_agent.providers.anthropic import AnthropicProvider
 from my_agent.tools.base import ToolResult
 from my_agent.tools.bash import BashTool
 from my_agent.tools.files import EditFileTool, GlobTool, ReadFileTool, WriteFileTool
+from my_agent.tools.todo import TodoWriteTool
 
 
 def build_default_hooks(root: Path, permission: PermissionManager) -> HookRegistry:
@@ -62,7 +63,9 @@ def build_loop() -> AgentLoop:
         base_url=os.getenv("ANTHROPIC_BASE_URL"),
         system=(
             f"You are a coding agent at {root}. "
-            "Use tools to solve tasks. Destructive operations require approval."
+            "Use tools to solve tasks. Destructive operations require approval. "
+            "Before starting any multi-step task, use todo_write to plan your steps. "
+            "Update status as you go."
         ),
     )
     permission = PermissionManager(
@@ -78,6 +81,7 @@ def build_loop() -> AgentLoop:
             WriteFileTool(root=root),
             EditFileTool(root=root),
             GlobTool(root=root),
+            TodoWriteTool(),
         ],
         hooks=hooks,
     )
@@ -85,12 +89,12 @@ def build_loop() -> AgentLoop:
 
 def main() -> None:
     loop = build_loop()
-    print("my-agent s04: Hooks")
+    print("my-agent s05: TodoWrite")
     print("输入任务，回车发送；输入 q 退出。\n")
 
     while True:
         try:
-            user_text = input("s04 >> ").strip()
+            user_text = input("s05 >> ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return

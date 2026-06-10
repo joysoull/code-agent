@@ -24,8 +24,17 @@ class AgentLoop:
             {"role": "user", "content": user_text}
         ]
         tool_defs = self.registry.definitions()
+        rounds_since_todo = 0
 
         while True:
+            if rounds_since_todo >= 3:
+                # s05: 长任务里提醒模型更新计划，避免连续执行工具后偏离原始步骤。
+                messages.append({
+                    "role": "user",
+                    "content": "<reminder>Update your todos.</reminder>",
+                })
+                rounds_since_todo = 0
+
             response = self.provider.create_message(messages, tool_defs)
             messages.append({"role": "assistant", "content": response.content})
             if not response.tool_calls:
@@ -62,6 +71,11 @@ class AgentLoop:
                     "content": result.content,
                     "is_error": result.is_error,
                 })
+
+            if any(tool_call.name == "todo_write" for tool_call in response.tool_calls):
+                rounds_since_todo = 0
+            else:
+                rounds_since_todo += 1
 
             # tool_result 作为 user 消息回灌，下一轮模型才能基于真实环境继续推理。
             messages.append({"role": "user", "content": tool_results})

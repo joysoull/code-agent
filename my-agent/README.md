@@ -33,6 +33,14 @@
 - `AgentLoop` 只负责触发 hook，不再直接依赖权限模块
 - CLI 默认注册权限、工具日志、大输出提醒和 Stop 汇总 hook
 
+当前 s05 已实现：
+
+- `todo_write` 规划工具，维护当前进程内的任务列表
+- todo 状态支持 `pending`、`in_progress`、`completed`
+- 连续 3 轮工具调用未更新 todo 时，循环会注入 `<reminder>Update your todos.</reminder>`
+- CLI 默认工具数量为 6：`bash`、`read_file`、`write_file`、`edit_file`、`glob`、`todo_write`
+- 系统提示要求多步骤任务先使用 `todo_write` 规划，并在执行过程中更新状态
+
 ## 运行测试
 
 ```powershell
@@ -58,6 +66,8 @@ MODEL_ID=deepseek-v4-pro
 可以试这些任务：
 
 ```text
+Refactor README.md: add a short usage section, then read it back
+Create a package demo_pkg with __init__.py and utils.py, then list Python files
 Read README.md and summarize it
 Create test.py that prints hello, then read it back
 Find all Python files

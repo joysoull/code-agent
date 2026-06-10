@@ -1,8 +1,9 @@
 from my_agent.core.hooks import HookEvent, HookRegistry
 from my_agent.core.loop import AgentLoop
-from my_agent.core.messages import ModelResponse
+from my_agent.core.messages import ModelResponse, ToolCall
 from my_agent.providers.fake import FakeProvider
 from my_agent.tools.base import ToolResult
+from my_agent.tools.todo import TodoWriteTool
 
 
 class EchoTool:
@@ -180,3 +181,63 @@ def test_agent_loop_stop_hook_can_force_continuation_once():
         "role": "user",
         "content": "continue after stop hook",
     }
+
+
+def test_agent_loop_injects_todo_reminder_after_three_tool_rounds():
+    provider = FakeProvider([
+        ModelResponse(tool_calls=[
+            ToolCall(id="toolu_fake_1", name="echo", input={"text": "one"})
+        ]),
+        ModelResponse(tool_calls=[
+            ToolCall(id="toolu_fake_2", name="echo", input={"text": "two"})
+        ]),
+        ModelResponse(tool_calls=[
+            ToolCall(id="toolu_fake_3", name="echo", input={"text": "three"})
+        ]),
+        ModelResponse(final_text="done"),
+    ])
+    loop = AgentLoop(provider=provider, tools=[EchoTool()])
+
+    result = loop.run("do several steps")
+
+    assert result.final_text == "done"
+    assert provider.messages_seen[-1] == {
+        "role": "user",
+        "content": "<reminder>Update your todos.</reminder>",
+    }
+
+
+def test_agent_loop_resets_todo_reminder_counter_after_todo_write():
+    provider = FakeProvider([
+        ModelResponse(tool_calls=[
+            ToolCall(id="toolu_fake_1", name="echo", input={"text": "one"})
+        ]),
+        ModelResponse(tool_calls=[
+            ToolCall(
+                id="toolu_fake_2",
+                name="todo_write",
+                input={
+                    "todos": [
+                        {"content": "Plan", "status": "completed"},
+                        {"content": "Continue", "status": "in_progress"},
+                    ]
+                },
+            )
+        ]),
+        ModelResponse(tool_calls=[
+            ToolCall(id="toolu_fake_3", name="echo", input={"text": "two"})
+        ]),
+        ModelResponse(tool_calls=[
+            ToolCall(id="toolu_fake_4", name="echo", input={"text": "three"})
+        ]),
+        ModelResponse(final_text="done"),
+    ])
+    loop = AgentLoop(provider=provider, tools=[EchoTool(), TodoWriteTool()])
+
+    result = loop.run("do several steps")
+
+    assert result.final_text == "done"
+    assert all(
+        message["content"] != "<reminder>Update your todos.</reminder>"
+        for message in provider.messages_seen
+    )
