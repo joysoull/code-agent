@@ -1,4 +1,4 @@
-from typing import Any, Protocol
+from typing import Any, Optional, Protocol
 
 from my_agent.core.messages import ModelResponse
 
@@ -21,6 +21,8 @@ class ChatProvider(Protocol):
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
         system_context: str = "",
+        max_tokens: int = 8000,
+        model: Optional[str] = None,
     ) -> ModelResponse:
         """发起一次对话请求，返回模型响应。
 
@@ -29,6 +31,8 @@ class ChatProvider(Protocol):
                       具体 Provider 实现需在内部做必要的格式转换（如 OpenAI 的 system 消息外提）。
             tools: 工具描述列表，符合 OpenAI/Anthropic function calling 规范的字典结构。
             system_context: 本次请求追加到 system prompt 的临时上下文，不应持久修改 Provider 配置。
+            max_tokens: 本次请求的输出 token 上限。
+            model: 本次请求的模型覆盖；None 表示使用 provider 默认模型。
 
         Returns:
             ModelResponse: 标准化的模型响应，包含文本内容、工具调用请求及拼接后的最终文本。

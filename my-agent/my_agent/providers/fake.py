@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Optional
 
 from my_agent.core.messages import ModelResponse, ToolCall
 
@@ -25,6 +25,8 @@ class FakeProvider:
         self._responses = list(responses)
         self.messages_seen: list[dict[str, Any]] = []
         self.system_contexts_seen: list[str] = []
+        self.max_tokens_seen: list[int] = []
+        self.models_seen: list[Optional[str]] = []
 
     @classmethod
     def tool_then_text(
@@ -82,6 +84,8 @@ class FakeProvider:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
         system_context: str = "",
+        max_tokens: int = 8000,
+        model: Optional[str] = None,
     ) -> ModelResponse:
         """模拟发起对话请求，返回队列中的下一个预设响应。
 
@@ -93,6 +97,8 @@ class FakeProvider:
             messages: 当前对话上下文消息列表；仅被记录，不影响返回值。
             tools: 当前可用工具描述列表；FakeProvider 不解析该参数。
             system_context: 本次请求附加的 system 上下文；仅记录供测试断言。
+            max_tokens: 本次请求的输出 token 上限；仅记录供测试断言。
+            model: 本次请求的模型覆盖；仅记录供测试断言。
 
         Returns:
             ModelResponse: 预设响应队列中的下一个响应。
@@ -102,6 +108,8 @@ class FakeProvider:
         """
         self.messages_seen = [dict(message) for message in messages]
         self.system_contexts_seen.append(system_context)
+        self.max_tokens_seen.append(max_tokens)
+        self.models_seen.append(model)
         if not self._responses:
             raise AssertionError("FakeProvider has no responses left")
         return self._responses.pop(0)

@@ -11,6 +11,7 @@ class FakeMessages:
     def create(self, **kwargs):
         self.calls.append(kwargs)
         return SimpleNamespace(
+            stop_reason="tool_use",
             content=[
                 SimpleNamespace(type="text", text="I will inspect the workspace."),
                 SimpleNamespace(
@@ -51,7 +52,9 @@ def test_anthropic_provider_converts_text_and_tool_use_blocks():
 
     assert client.messages.calls[0]["model"] == "claude-test"
     assert client.messages.calls[0]["system"] == "test system"
+    assert client.messages.calls[0]["max_tokens"] == 8000
     assert response.final_text == "I will inspect the workspace."
+    assert response.stop_reason == "tool_use"
     assert response.tool_calls[0].id == "toolu_1"
     assert response.tool_calls[0].name == "bash"
     assert response.tool_calls[0].input == {"command": "pwd"}
@@ -99,3 +102,23 @@ def test_anthropic_provider_appends_request_scoped_system_context():
         "Memories available:\n- [Python](python.md) - Python style"
     )
     assert provider.system == "base system"
+
+
+def test_anthropic_provider_accepts_request_scoped_max_tokens_and_model():
+    client = FakeClient()
+    provider = AnthropicProvider(
+        model="primary-model",
+        client=client,
+        system="test system",
+    )
+
+    provider.create_message(
+        messages=[{"role": "user", "content": "continue"}],
+        tools=[],
+        max_tokens=64000,
+        model="fallback-model",
+    )
+
+    assert client.messages.calls[0]["model"] == "fallback-model"
+    assert client.messages.calls[0]["max_tokens"] == 64000
+    assert provider.model == "primary-model"

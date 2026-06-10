@@ -47,6 +47,8 @@ class AnthropicProvider:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
         system_context: str = "",
+        max_tokens: int = 8000,
+        model: Optional[str] = None,
     ) -> ModelResponse:
         """向 Anthropic API 发送对话请求，并标准化返回结果。
 
@@ -60,6 +62,8 @@ class AnthropicProvider:
             messages: 消息列表，角色与内容格式需符合 Anthropic Messages API 要求。
             tools: 工具描述列表，Anthropic 工具定义格式。
             system_context: 本次请求追加到 system prompt 的临时上下文。
+            max_tokens: 本次请求的输出 token 上限。
+            model: 本次请求的模型覆盖；None 表示使用 self.model。
 
         Returns:
             ModelResponse: 包含原始内容块、工具调用列表及拼接后的最终文本。
@@ -69,11 +73,11 @@ class AnthropicProvider:
         if system_context:
             request_system = f"{self.system}\n\n{system_context}"
         response = self.client.messages.create(
-            model=self.model,
+            model=model or self.model,
             system=request_system,
             messages=messages,
             tools=tools,
-            max_tokens=8000,
+            max_tokens=max_tokens,
         )
 
         content: list[dict[str, Any]] = []
@@ -100,6 +104,7 @@ class AnthropicProvider:
             content=content,
             tool_calls=tool_calls,
             final_text="\n".join(part for part in text_parts if part).strip(),
+            stop_reason=getattr(response, "stop_reason", "") or "",
         )
 
     def _build_client(

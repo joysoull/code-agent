@@ -28,6 +28,7 @@ class ModelResponse:
                   保留原始结构便于后续序列化回消息历史。
     - tool_calls: 模型在本轮请求调用的工具列表；为空时表示模型已给出最终文本答案。
     - final_text: 从 content 中提取的纯文本摘要，用于直接展示或作为循环终止时的返回值。
+    - stop_reason: provider 返回的停止原因；S11 用它识别 max_tokens 截断。
 
     边界说明：
     - 当 tool_calls 非空时，final_text 通常为空或仅含思考过程，不应视为最终用户可见答案。
@@ -36,3 +37,4 @@ class ModelResponse:
     content: list[dict[str, Any]] = field(default_factory=list)
     tool_calls: list[ToolCall] = field(default_factory=list)
     final_text: str = ""
+    stop_reason: str = ""
