@@ -136,7 +136,19 @@ def test_build_loop_configures_system_prompt_manager_with_all_tools(
     )
 
 
-def test_main_prints_s10_title(monkeypatch, capsys):
+def test_build_loop_configures_s11_recovery_fallback_model(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MODEL_ID", "test-model")
+    monkeypatch.setenv("FALLBACK_MODEL_ID", "fallback-model")
+    monkeypatch.setattr(cli, "AnthropicProvider", DummyProvider)
+    monkeypatch.setattr(cli, "TerminalApprover", lambda: object())
+
+    loop = cli.build_loop()
+
+    assert loop.recovery.fallback_model == "fallback-model"
+
+
+def test_main_prints_s11_title(monkeypatch, capsys):
     class RecordingLoop:
         def run(self, user_text, messages=None):
             return ModelResponse(final_text=f"reply:{user_text}")
@@ -151,5 +163,5 @@ def test_main_prints_s10_title(monkeypatch, capsys):
     cli.main()
 
     output = capsys.readouterr().out
-    assert "my-agent s10: System Prompt" in output
-    assert prompts == ["s10 >> "]
+    assert "my-agent s11: Error Recovery" in output
+    assert prompts == ["s11 >> "]

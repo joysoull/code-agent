@@ -76,6 +76,28 @@
 - 子代理不开放 `compact`，保持 delegated task 的上下文边界清晰
 - CLI 默认工具数量为 9：`bash`、`read_file`、`write_file`、`edit_file`、`glob`、`todo_write`、`task`、`load_skill`、`compact`
 
+当前 s09 已实现：
+
+- `MemoryManager` 选择、读取、抽取和合并持久记忆
+- `.memory/MEMORY.md` 作为记忆索引
+- 请求级 full-content memory injection
+- 回合结束后进行 durable memory extraction
+
+当前 s10 已实现：
+
+- `SystemPromptManager` 按真实运行状态组装系统提示词
+- prompt context 包含工作目录、工具列表、skill catalog 和 memory index
+- prompt 字符串使用确定性 JSON cache key 缓存
+- `AgentLoop` 在每次 provider 请求前刷新系统提示词
+
+当前 s11 已实现：
+
+- `max_tokens` 截断时先从 8000 升级到 64000 重试
+- 升级后仍截断时追加 continuation prompt，最多 3 次
+- `prompt_too_long` 继续复用 S08 reactive compact 后重试
+- 429 / 529 临时错误使用指数退避和抖动重试
+- 连续 3 次 529 且配置 `FALLBACK_MODEL_ID` 时切换备用模型
+
 ## 运行测试
 
 ```powershell
@@ -90,6 +112,7 @@
 ANTHROPIC_API_KEY=...
 ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic
 MODEL_ID=deepseek-v4-pro
+FALLBACK_MODEL_ID=deepseek-v4
 ```
 
 然后运行：

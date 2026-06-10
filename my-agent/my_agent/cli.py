@@ -13,6 +13,7 @@ from my_agent.core.permissions import (
     TerminalApprover,
     permission_hook,
 )
+from my_agent.core.recovery import RecoveryConfig
 from my_agent.core.skills import SkillRegistry
 from my_agent.core.system_prompt import SystemPromptManager
 from my_agent.providers.anthropic import AnthropicProvider
@@ -190,6 +191,7 @@ def build_loop() -> AgentLoop:
         skills_catalog=skill_registry.catalog,
         memory=memory_manager,
     )
+    recovery = RecoveryConfig(fallback_model=os.getenv("FALLBACK_MODEL_ID"))
 
     return AgentLoop(
         provider=provider,
@@ -198,6 +200,7 @@ def build_loop() -> AgentLoop:
         compaction=compaction,
         memory=memory_manager,
         system_prompt=system_prompt,
+        recovery=recovery,
     )
 
 
@@ -206,7 +209,7 @@ def main() -> None:
 
     交互逻辑：
     - 每次启动时调用 build_loop() 完成全部组装。
-    - 提示符为 "s10 >> "，用户输入任务后回车发送。
+    - 提示符为 "s11 >> "，用户输入任务后回车发送。
     - 输入 q / quit / exit 或空行则退出程序。
     - 捕获 EOFError（Ctrl+D）与 KeyboardInterrupt（Ctrl+C）实现优雅退出。
     - 调用 loop.run(user_text, messages=history) 执行单轮对话，并打印最终文本。
@@ -217,12 +220,12 @@ def main() -> None:
     """
     loop = build_loop()
     history = []
-    print("my-agent s10: System Prompt")
+    print("my-agent s11: Error Recovery")
     print("输入任务，回车发送；输入 q 退出。\n")
 
     while True:
         try:
-            user_text = input("s10 >> ").strip()
+            user_text = input("s11 >> ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return

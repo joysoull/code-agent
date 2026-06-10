@@ -2,7 +2,7 @@
 
 `code-agent` is a learning repository for building a Python coding-agent harness step by step from the updated tutorial series.
 
-The runnable project lives in [`my-agent/`](my-agent/). Its implementation currently covers S01-S10.
+The runnable project lives in [`my-agent/`](my-agent/). Its implementation currently covers S01-S11.
 
 ## Current Progress
 
@@ -16,6 +16,7 @@ The runnable project lives in [`my-agent/`](my-agent/). Its implementation curre
 - S08: compaction pipeline, `compact` tool, transcripts, large tool-result spillover, and reactive compaction.
 - S09: durable memory selection, extraction, consolidation, and request-time memory injection.
 - S10: runtime system prompt assembly, real-state prompt context, and deterministic prompt caching.
+- S11: error recovery for max-token truncation, prompt-too-long reactive compaction, 429/529 retry, and optional fallback model switching.
 
 ## Repository Layout
 
@@ -40,6 +41,7 @@ Create `my-agent/.env`:
 ANTHROPIC_API_KEY=...
 ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic
 MODEL_ID=deepseek-v4-pro
+FALLBACK_MODEL_ID=deepseek-v4
 ```
 
 Then run:
@@ -52,8 +54,8 @@ cd my-agent
 The CLI currently starts as:
 
 ```text
-my-agent s10: System Prompt
-s10 >>
+my-agent s11: Error Recovery
+s11 >>
 ```
 
 ## More Details
