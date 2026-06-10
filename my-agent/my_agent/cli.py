@@ -11,10 +11,12 @@ from my_agent.core.permissions import (
     TerminalApprover,
     permission_hook,
 )
+from my_agent.core.skills import SkillRegistry
 from my_agent.providers.anthropic import AnthropicProvider
 from my_agent.tools.base import ToolResult
 from my_agent.tools.bash import BashTool
 from my_agent.tools.files import EditFileTool, GlobTool, ReadFileTool, WriteFileTool
+from my_agent.tools.skills import LoadSkillTool
 from my_agent.tools.task import TaskTool
 from my_agent.tools.todo import TodoWriteTool
 
@@ -60,11 +62,14 @@ def build_loop() -> AgentLoop:
     model = os.environ["MODEL_ID"]
     root = Path.cwd()
     base_url = os.getenv("ANTHROPIC_BASE_URL")
+    skill_registry = SkillRegistry.from_directory(root / "skills")
     provider = AnthropicProvider(
         model=model,
         base_url=base_url,
         system=(
             f"You are a coding agent at {root}. "
+            f"Skills available:\n{skill_registry.catalog()}\n"
+            "Use load_skill to get full details when a task calls for a listed skill. "
             "Use tools to solve tasks. Destructive operations require approval. "
             "For multi-step tasks, your first tool call must be todo_write. "
             "Update status as you go. "
@@ -115,6 +120,7 @@ def build_loop() -> AgentLoop:
                 tools=subagent_tools,
                 hooks=hooks,
             ),
+            LoadSkillTool(skill_registry),
         ],
         hooks=hooks,
     )
@@ -122,12 +128,12 @@ def build_loop() -> AgentLoop:
 
 def main() -> None:
     loop = build_loop()
-    print("my-agent s06: Subagent")
+    print("my-agent s07: Skill Loading")
     print("输入任务，回车发送；输入 q 退出。\n")
 
     while True:
         try:
-            user_text = input("s06 >> ").strip()
+            user_text = input("s07 >> ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return

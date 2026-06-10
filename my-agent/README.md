@@ -53,6 +53,15 @@
 - 子代理默认最多运行 30 轮模型调用，防止无限循环
 - CLI 默认工具数量为 7：`bash`、`read_file`、`write_file`、`edit_file`、`glob`、`todo_write`、`task`
 
+当前 s07 已实现：
+
+- `SkillRegistry` 启动时扫描 `skills/*/SKILL.md`
+- system prompt 只注入技能名称和一句话描述，避免把完整规范提前塞进上下文
+- `load_skill` 工具按名称返回完整 `SKILL.md` 内容
+- 技能通过注册表查找，不接受文件路径，避免路径遍历
+- 子代理不开放 `load_skill`，保持 delegated task 的上下文精简
+- CLI 默认工具数量为 8：`bash`、`read_file`、`write_file`、`edit_file`、`glob`、`todo_write`、`task`、`load_skill`
+
 ## 运行测试
 
 ```powershell
@@ -90,4 +99,7 @@ Run FORMAT C:
 Use a task to find what testing framework this project uses
 Use a task to summarize what each Python file under my_agent/tools does
 Use a task to create s06_demo.py with a slugify(text) function, then verify it from the parent agent
+What skills are available?
+Load the code-review skill and follow its instructions
+I need to do a code review -- load the relevant skill first
 ```
