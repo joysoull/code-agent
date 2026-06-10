@@ -12,6 +12,22 @@ TODO_UPDATE_REMINDER = "<reminder>Update your todos.</reminder>"
 
 
 class AgentLoop:
+    """Agent 主循环：驱动模型-工具交互的回合制执行器。
+
+    职责：
+    - 接收用户输入并维护完整消息历史（messages）。
+    - 每轮调用 provider 获取模型回复，若包含 tool_calls 则依次执行并回传结果。
+    - 通过 hooks 在关键节点插入扩展逻辑（权限拦截、日志、后处理等）。
+    - 通过 compaction 在上下文膨胀前做递进式压缩，防止 prompt 过长。
+
+    关键细节：
+    - 工具结果以 role="user" 的消息回灌到 messages，因此下一轮模型能基于真实执行结果继续推理。
+    - max_turns 是模型回复次数的上限，用于子代理等场景防止无限循环。
+    - rounds_since_todo 每 3 轮插入一次提醒，促使模型更新任务计划；若本轮调用了 todo_write 则重置计数。
+    - compact 工具被模型主动调用时，会立即中断本轮剩余工具执行（break），因为历史已被替换为单条摘要。
+    - 若 provider 抛出 prompt_too_long 异常且 compaction 允许应急重试，则触发 reactive_compact 保留尾部消息后重试。
+    """
+
     def __init__(
         self,
         provider: ChatProvider,
@@ -19,6 +35,14 @@ class AgentLoop:
         hooks: Optional[HookRegistry] = None,
         compaction: Optional[CompactionManager] = None,
     ):
+        """初始化主循环。
+
+        参数：
+            provider:  负责与 LLM 交互的聊天提供者。
+            tools:     本循环可用的工具列表，会被注册到 ToolRegistry。
+            hooks:     可选的钩子注册表，用于在事件点插入拦截/扩展逻辑。
+            compaction: 可选的上下文压缩管理器，在每次请求前预处理消息历史。
+        """
         self.provider = provider
         self.registry = ToolRegistry(tools)
         self.hooks = hooks or HookRegistry()
@@ -31,6 +55,26 @@ class AgentLoop:
         max_turns: Optional[int] = None,
         messages: Optional[list[dict[str, Any]]] = None,
     ) -> ModelResponse:
+        """启动一次完整的用户请求处理流程。
+
+        流程：
+        1. 触发 USER_PROMPT_SUBMIT 钩子。
+        2. 将 user_text 追加到消息历史。
+        3. 进入 while True 循环，每轮请求模型并处理 tool_calls，直到模型不再请求工具或达到 max_turns。
+
+        参数：
+            user_text: 用户本轮输入的文本。
+            max_turns: 模型回复次数上限，None 表示无限制。
+            messages:  可选的已有消息历史，用于多轮对话或子代理复用上下文。
+
+        返回：
+            最终模型回复（不含 tool_calls 的 ModelResponse）。
+
+        边界与容错：
+        - 若传入的 messages 为 None，则内部新建空列表；后续通过 messages[:] 原地修改，保证调用者也能看到更新。
+        - prompt_too_long 异常会尝试 reactive_compact 后重试，重试次数受 compaction 配置限制。
+        - 任何非 prompt_too_long 异常都会直接向上抛出，由调用方处理。
+        """
         self.hooks.trigger(HookEvent.USER_PROMPT_SUBMIT, user_text)
         if messages is None:
             messages = []
