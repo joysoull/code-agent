@@ -589,3 +589,44 @@ def test_agent_loop_skips_memory_injection_when_compaction_replaces_current_turn
     assert provider.messages_seen == [
         {"role": "user", "content": "[Compacted]\n\nsummary"},
     ]
+
+
+class RecordingSystemPrompt:
+    def __init__(self):
+        self.update_lengths = []
+        self.contexts_seen = []
+
+    def update_context(self, messages=None):
+        length = len(messages or [])
+        self.update_lengths.append(length)
+        return {"message_count": length}
+
+    def get_system_prompt(self, context):
+        self.contexts_seen.append(context)
+        return f"prompt:{context['message_count']}"
+
+
+def test_agent_loop_passes_system_prompt_manager_context_to_provider():
+    provider = FakeProvider([ModelResponse(final_text="done")])
+    prompt = RecordingSystemPrompt()
+    loop = AgentLoop(provider=provider, tools=[], system_prompt=prompt)
+
+    loop.run("hello")
+
+    assert prompt.update_lengths == [1]
+    assert provider.system_contexts_seen == ["prompt:1"]
+
+
+def test_agent_loop_refreshes_system_prompt_after_tool_round():
+    provider = FakeProvider.tool_then_text(
+        tool_name="echo",
+        tool_input={"text": "hello"},
+        final_text="done",
+    )
+    prompt = RecordingSystemPrompt()
+    loop = AgentLoop(provider=provider, tools=[EchoTool()], system_prompt=prompt)
+
+    loop.run("say hello")
+
+    assert prompt.update_lengths == [1, 3]
+    assert provider.system_contexts_seen == ["prompt:1", "prompt:3"]

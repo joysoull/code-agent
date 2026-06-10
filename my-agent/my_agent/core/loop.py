@@ -4,6 +4,7 @@ from my_agent.core.compaction import CompactionManager
 from my_agent.core.hooks import HookEvent, HookRegistry
 from my_agent.core.memory import MemoryManager
 from my_agent.core.messages import ModelResponse
+from my_agent.core.system_prompt import SystemPromptManager
 from my_agent.providers.base import ChatProvider
 from my_agent.tools.base import Tool, ToolResult
 from my_agent.tools.registry import ToolRegistry
@@ -70,6 +71,7 @@ class AgentLoop:
         hooks: Optional[HookRegistry] = None,
         compaction: Optional[CompactionManager] = None,
         memory: Optional[MemoryManager] = None,
+        system_prompt: Optional[SystemPromptManager] = None,
     ):
         """初始化主循环。
 
@@ -79,12 +81,14 @@ class AgentLoop:
             hooks:     可选的钩子注册表，用于在事件点插入拦截/扩展逻辑。
             compaction: 可选的上下文压缩管理器，在每次请求前预处理消息历史。
             memory:    可选的持久记忆管理器，用于请求级注入和回合结束后的记忆抽取。
+            system_prompt: 可选的系统提示词管理器，用于运行时按真实状态组装 prompt。
         """
         self.provider = provider
         self.registry = ToolRegistry(tools)
         self.hooks = hooks or HookRegistry()
         self.compaction = compaction
         self.memory = memory
+        self.system_prompt = system_prompt
         self.rounds_since_todo = 0
 
     def run(
@@ -119,10 +123,10 @@ class AgentLoop:
         messages.append({"role": "user", "content": user_text})
         memory_turn = len(messages) - 1
         loaded_memories = ""
-        system_context = ""
+        fallback_system_context = ""
         if self.memory is not None:
             loaded_memories = self.memory.load_memories(messages)
-            system_context = self.memory.system_memory_section()
+            fallback_system_context = self.memory.system_memory_section()
         tool_defs = self.registry.definitions()
         model_turns = 0
 
@@ -149,6 +153,10 @@ class AgentLoop:
                 user_text,
                 loaded_memories,
             )
+            system_context = fallback_system_context
+            if self.system_prompt is not None:
+                prompt_context = self.system_prompt.update_context(messages)
+                system_context = self.system_prompt.get_system_prompt(prompt_context)
             try:
                 response = self.provider.create_message(
                     request_messages,
