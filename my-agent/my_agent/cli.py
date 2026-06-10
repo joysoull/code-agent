@@ -4,7 +4,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from my_agent.core.loop import AgentLoop
-from my_agent.permissions import PermissionManager, PermissionPolicy, TerminalApprover
+from my_agent.core.permissions import PermissionManager, PermissionPolicy, TerminalApprover
 from my_agent.providers.anthropic import AnthropicProvider
 from my_agent.tools.bash import BashTool
 from my_agent.tools.files import EditFileTool, GlobTool, ReadFileTool, WriteFileTool

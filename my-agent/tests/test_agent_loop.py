@@ -1,5 +1,5 @@
 from my_agent.core.loop import AgentLoop
-from my_agent.permissions import AutoApprover, PermissionManager, PermissionPolicy
+from my_agent.core.permissions import AutoApprover, PermissionManager, PermissionPolicy
 from my_agent.providers.fake import FakeProvider
 from my_agent.tools.base import ToolResult
 

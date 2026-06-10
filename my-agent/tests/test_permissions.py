@@ -1,4 +1,4 @@
-from my_agent.permissions import (
+from my_agent.core.permissions import (
     AutoApprover,
     DecisionBehavior,
     PermissionManager,

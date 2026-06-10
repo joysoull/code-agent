@@ -1,7 +1,7 @@
 from typing import Any, Optional
 
 from my_agent.core.messages import ModelResponse
-from my_agent.permissions import DecisionBehavior, PermissionManager
+from my_agent.core.permissions import DecisionBehavior, PermissionManager
 from my_agent.providers.base import ChatProvider
 from my_agent.tools.base import Tool
 from my_agent.tools.registry import ToolRegistry
