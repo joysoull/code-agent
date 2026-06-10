@@ -122,10 +122,31 @@ def snip_compact(
     if len(messages) <= config.snip_keep_first + config.snip_keep_recent:
         return [_copy_message(message) for message in messages]
 
-    first = [_copy_message(message) for message in messages[:config.snip_keep_first]]
-    recent_start = max(config.snip_keep_first, len(messages) - config.snip_keep_recent)
+    first_end = config.snip_keep_first
+    recent_start = max(first_end, len(messages) - config.snip_keep_recent)
+    if (
+        first_end > 0
+        and first_end < len(messages)
+        and message_has_tool_use(messages[first_end - 1])
+    ):
+        tool_use_id = str(_tool_use_blocks(messages[first_end - 1])[0].get("id"))
+        if _is_matching_tool_result(messages[first_end], tool_use_id):
+            first_end += 1
+            recent_start = max(first_end, recent_start)
+    if (
+        0 < recent_start < len(messages)
+        and is_tool_result_message(messages[recent_start])
+        and message_has_tool_use(messages[recent_start - 1])
+    ):
+        tool_use_id = str(_tool_use_blocks(messages[recent_start - 1])[0].get("id"))
+        if _is_matching_tool_result(messages[recent_start], tool_use_id):
+            recent_start -= 1
+    if first_end >= recent_start:
+        return [_copy_message(message) for message in messages]
+
+    first = [_copy_message(message) for message in messages[:first_end]]
     recent = [_copy_message(message) for message in messages[recent_start:]]
-    middle = messages[config.snip_keep_first:recent_start]
+    middle = messages[first_end:recent_start]
 
     preserved: list[dict[str, Any]] = []
     snipped_count = 0

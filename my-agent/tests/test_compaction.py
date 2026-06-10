@@ -118,6 +118,38 @@ def test_snip_compact_does_not_split_tool_use_from_result():
     assert compacted[2] == messages[2]
 
 
+def test_snip_compact_keeps_tool_pair_across_head_boundary():
+    messages = [
+        {"role": "user", "content": "start"},
+        assistant_tool_use("toolu_1"),
+        user_tool_result("toolu_1", "result"),
+        {"role": "user", "content": "middle"},
+        {"role": "user", "content": "tail"},
+    ]
+    config = CompactionConfig(snip_keep_first=2, snip_keep_recent=1)
+
+    compacted = snip_compact(messages, config)
+
+    assert compacted[1] == messages[1]
+    assert compacted[2] == messages[2]
+
+
+def test_snip_compact_keeps_tool_pair_across_tail_boundary():
+    messages = [
+        {"role": "user", "content": "start"},
+        {"role": "user", "content": "middle"},
+        assistant_tool_use("toolu_1"),
+        user_tool_result("toolu_1", "result"),
+        {"role": "user", "content": "tail"},
+    ]
+    config = CompactionConfig(snip_keep_first=1, snip_keep_recent=2)
+
+    compacted = snip_compact(messages, config)
+
+    assert compacted[-3] == messages[2]
+    assert compacted[-2] == messages[3]
+
+
 def test_micro_compact_replaces_old_tool_results_with_short_markers():
     messages = [
         assistant_tool_use("toolu_1"),
