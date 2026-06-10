@@ -11,6 +11,14 @@
 - bash 工具
 - 最小 CLI
 
+当前 s02 已实现：
+
+- `ToolRegistry` 工具注册与分发
+- `read_file` 读取文件
+- `write_file` 写入文件
+- `edit_file` 精确替换一次文本
+- `glob` 按模式查找文件
+
 ## 运行测试
 
 ```powershell
@@ -31,4 +39,13 @@ MODEL_ID=deepseek-v4-pro
 
 ```powershell
 .\.venv\Scripts\python -m my_agent.cli
+```
+
+可以试这些任务：
+
+```text
+Read README.md and summarize it
+Create test.py that prints hello, then read it back
+Find all Python files
+Replace hello with hi in test.py
 ```

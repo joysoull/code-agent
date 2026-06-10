@@ -22,6 +22,20 @@ class FakeProvider:
             ModelResponse(final_text=final_text),
         ])
 
+    @classmethod
+    def tools_then_text(
+        cls,
+        tool_calls: list[tuple[str, dict[str, Any], str]],
+        final_text: str,
+    ) -> "FakeProvider":
+        return cls([
+            ModelResponse(tool_calls=[
+                ToolCall(id=tool_id, name=name, input=tool_input)
+                for name, tool_input, tool_id in tool_calls
+            ]),
+            ModelResponse(final_text=final_text),
+        ])
+
     def create_message(
         self,
         messages: list[dict[str, Any]],

@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 from my_agent.core.loop import AgentLoop
 from my_agent.providers.anthropic import AnthropicProvider
 from my_agent.tools.bash import BashTool
+from my_agent.tools.files import EditFileTool, GlobTool, ReadFileTool, WriteFileTool
 
 
 def build_loop() -> AgentLoop:
@@ -19,7 +20,17 @@ def build_loop() -> AgentLoop:
             "Use bash to solve tasks. Act, don't explain."
         ),
     )
-    return AgentLoop(provider=provider, tools=[BashTool(cwd=Path.cwd())])
+    root = Path.cwd()
+    return AgentLoop(
+        provider=provider,
+        tools=[
+            BashTool(cwd=root),
+            ReadFileTool(root=root),
+            WriteFileTool(root=root),
+            EditFileTool(root=root),
+            GlobTool(root=root),
+        ],
+    )
 
 
 def main() -> None:
