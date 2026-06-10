@@ -194,18 +194,19 @@ class AgentLoop:
                 raise
             if self.compaction is not None:
                 self.compaction.reset_reactive_retries()
-            model_turns += 1
             if response.stop_reason == "max_tokens":
                 if not recovery_state.has_escalated:
                     max_tokens = self.recovery.escalated_max_tokens
                     recovery_state.has_escalated = True
                     continue
+                model_turns += 1
                 messages.append({"role": "assistant", "content": response.content})
                 if recovery_state.continuation_count < self.recovery.max_continuations:
                     messages.append({"role": "user", "content": CONTINUATION_PROMPT})
                     recovery_state.continuation_count += 1
                     continue
                 return response
+            model_turns += 1
             messages.append({"role": "assistant", "content": response.content})
             if not response.tool_calls:
                 force = self.hooks.trigger(HookEvent.STOP, messages, response)

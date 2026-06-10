@@ -694,6 +694,23 @@ def test_agent_loop_escalates_max_tokens_without_appending_truncated_output():
     ]
 
 
+def test_agent_loop_max_token_escalation_does_not_count_as_model_turn():
+    provider = RecordingRequestProvider([
+        ModelResponse(
+            content=[{"type": "text", "text": "partial"}],
+            final_text="partial",
+            stop_reason="max_tokens",
+        ),
+        ModelResponse(final_text="done", stop_reason="end_turn"),
+    ])
+    loop = AgentLoop(provider=provider, tools=[])
+
+    result = loop.run("write a long answer", max_turns=1)
+
+    assert result.final_text == "done"
+    assert [call["max_tokens"] for call in provider.calls] == [8000, 64000]
+
+
 def test_agent_loop_continues_after_escalated_max_tokens():
     provider = RecordingRequestProvider([
         ModelResponse(
