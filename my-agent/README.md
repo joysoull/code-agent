@@ -42,6 +42,17 @@
 - CLI 默认工具数量为 6：`bash`、`read_file`、`write_file`、`edit_file`、`glob`、`todo_write`
 - 系统提示要求多步骤任务首个工具调用必须是 `todo_write`，并在执行过程中更新状态
 
+当前 s06 已实现：
+
+- `task` 子代理工具，用于把复杂子任务交给新的 `AgentLoop` 执行
+- 子代理使用全新的消息上下文，父代理只接收子代理最终摘要
+- 子代理只开放 5 个基础工具：`bash`、`read_file`、`write_file`、`edit_file`、`glob`
+- 子代理不开放 `task`，避免递归创建子代理
+- 子代理不开放 `todo_write`，避免 delegated task 被父代理的多步骤规划规则阻塞
+- 子代理和父代理共享 hook，因此权限检查、工具日志和 Stop 汇总仍然生效
+- 子代理默认最多运行 30 轮模型调用，防止无限循环
+- CLI 默认工具数量为 7：`bash`、`read_file`、`write_file`、`edit_file`、`glob`、`todo_write`、`task`
+
 ## 运行测试
 
 ```powershell
@@ -76,4 +87,7 @@ Replace hello with hi in test.py
 Delete temporary files in the current directory
 Try to run sudo reboot
 Run FORMAT C:
+Use a task to find what testing framework this project uses
+Use a task to summarize what each Python file under my_agent/tools does
+Use a task to create s06_demo.py with a slugify(text) function, then verify it from the parent agent
 ```

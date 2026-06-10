@@ -15,6 +15,7 @@ from my_agent.providers.anthropic import AnthropicProvider
 from my_agent.tools.base import ToolResult
 from my_agent.tools.bash import BashTool
 from my_agent.tools.files import EditFileTool, GlobTool, ReadFileTool, WriteFileTool
+from my_agent.tools.task import TaskTool
 from my_agent.tools.todo import TodoWriteTool
 
 
@@ -58,30 +59,62 @@ def build_loop() -> AgentLoop:
     load_dotenv(override=True)
     model = os.environ["MODEL_ID"]
     root = Path.cwd()
+    base_url = os.getenv("ANTHROPIC_BASE_URL")
     provider = AnthropicProvider(
         model=model,
-        base_url=os.getenv("ANTHROPIC_BASE_URL"),
+        base_url=base_url,
         system=(
             f"You are a coding agent at {root}. "
             "Use tools to solve tasks. Destructive operations require approval. "
             "For multi-step tasks, your first tool call must be todo_write. "
-            "Update status as you go."
+            "Update status as you go. "
+            "For complex sub-problems, use task to spawn a subagent."
         ),
     )
+
+    def build_subagent_provider() -> AnthropicProvider:
+        return AnthropicProvider(
+            model=model,
+            base_url=base_url,
+            system=(
+                f"You are a coding agent at {root}. "
+                "Complete the task you were given, then return a concise summary. "
+                "Do not delegate further."
+            ),
+        )
+
     permission = PermissionManager(
         policy=PermissionPolicy(workspace_root=root),
         approver=TerminalApprover(),
     )
     hooks = build_default_hooks(root=root, permission=permission)
+
+    base_tools = [
+        BashTool(cwd=root),
+        ReadFileTool(root=root),
+        WriteFileTool(root=root),
+        EditFileTool(root=root),
+        GlobTool(root=root),
+    ]
+    # 子代理只拿基础工具，不拿 task/todo_write：避免递归委派，也避免子任务被父级规划规则阻塞。
+    subagent_tools = [
+        BashTool(cwd=root),
+        ReadFileTool(root=root),
+        WriteFileTool(root=root),
+        EditFileTool(root=root),
+        GlobTool(root=root),
+    ]
+
     return AgentLoop(
         provider=provider,
         tools=[
-            BashTool(cwd=root),
-            ReadFileTool(root=root),
-            WriteFileTool(root=root),
-            EditFileTool(root=root),
-            GlobTool(root=root),
+            *base_tools,
             TodoWriteTool(),
+            TaskTool(
+                provider_factory=build_subagent_provider,
+                tools=subagent_tools,
+                hooks=hooks,
+            ),
         ],
         hooks=hooks,
     )
@@ -89,12 +122,12 @@ def build_loop() -> AgentLoop:
 
 def main() -> None:
     loop = build_loop()
-    print("my-agent s05: TodoWrite")
+    print("my-agent s06: Subagent")
     print("输入任务，回车发送；输入 q 退出。\n")
 
     while True:
         try:
-            user_text = input("s05 >> ").strip()
+            user_text = input("s06 >> ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return

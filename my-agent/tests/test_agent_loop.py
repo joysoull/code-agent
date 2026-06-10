@@ -280,3 +280,16 @@ def test_agent_loop_requires_todo_write_before_other_tools_for_multistep_tasks()
         and "todo_write required" in message["content"][0]["content"]
         for message in provider.messages_seen
     )
+
+
+def test_agent_loop_stops_when_max_turns_is_reached():
+    provider = FakeProvider([
+        ModelResponse(tool_calls=[
+            ToolCall(id="toolu_fake_1", name="echo", input={"text": "loop"})
+        ]),
+    ])
+    loop = AgentLoop(provider=provider, tools=[EchoTool()])
+
+    result = loop.run("loop forever", max_turns=1)
+
+    assert "max turns" in result.final_text.lower()

@@ -42,18 +42,23 @@ class AgentLoop:
         self.registry = ToolRegistry(tools)
         self.hooks = hooks or HookRegistry()
 
-    def run(self, user_text: str) -> ModelResponse:
+    def run(self, user_text: str, max_turns: Optional[int] = None) -> ModelResponse:
         self.hooks.trigger(HookEvent.USER_PROMPT_SUBMIT, user_text)
         messages: list[dict[str, Any]] = [
             {"role": "user", "content": user_text}
         ]
         tool_defs = self.registry.definitions()
         rounds_since_todo = 0
+        model_turns = 0
         has_todo_tool = any(tool_def["name"] == "todo_write" for tool_def in tool_defs)
         todo_required = has_todo_tool and looks_like_multistep_task(user_text)
         todo_used = False
 
         while True:
+            if max_turns is not None and model_turns >= max_turns:
+                # 子代理可能遇到模型反复调用工具的情况，这里用轮次上限兜底。
+                return ModelResponse(final_text="Error: max turns reached")
+
             if rounds_since_todo >= 3:
                 # s05: 长任务里提醒模型更新计划，避免连续执行工具后偏离原始步骤。
                 messages.append({
@@ -63,6 +68,7 @@ class AgentLoop:
                 rounds_since_todo = 0
 
             response = self.provider.create_message(messages, tool_defs)
+            model_turns += 1
             messages.append({"role": "assistant", "content": response.content})
             if not response.tool_calls:
                 force = self.hooks.trigger(HookEvent.STOP, messages, response)
