@@ -1,0 +1,14 @@
+# 参考源码与学习路径只用于对照，不纳入本项目提交。
+/claude-code/
+/learn-claude-code/
+
+# 沙箱排查时创建的临时探针目录。
+/my-agent/.sandbox-probe/
+
+# 本地 Python 虚拟环境。
+/my-agent/.venv/
+
+# Python 运行与测试缓存。
+__pycache__/
+*.py[cod]
+.pytest_cache/
