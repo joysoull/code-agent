@@ -14,6 +14,7 @@ from my_agent.core.permissions import (
     permission_hook,
 )
 from my_agent.core.skills import SkillRegistry
+from my_agent.core.system_prompt import SystemPromptManager
 from my_agent.providers.anthropic import AnthropicProvider
 from my_agent.tools.base import ToolResult
 from my_agent.tools.bash import BashTool
@@ -85,8 +86,7 @@ def build_loop() -> AgentLoop:
 
     组装流程：
     1. 读取环境变量（MODEL_ID、ANTHROPIC_BASE_URL）与当前工作目录 root。
-    2. 从 skills/ 目录加载 SkillRegistry，构建主模型 provider 的系统提示词，
-       其中注入可用 skill 目录，并给出 todo_write / task / load_skill 的使用指引。
+    2. 从 skills/ 目录加载 SkillRegistry，主 provider 只保留最小系统提示词。
     3. 创建 summary_provider（专用于上下文压缩摘要的独立 provider）。
     4. 创建 build_subagent_provider 工厂函数，为子代理生成独立的 provider，
        其系统提示词要求子代理完成任务后返回简洁摘要，且不再继续委派。
@@ -96,7 +96,7 @@ def build_loop() -> AgentLoop:
     8. 构建子代理专用工具集（与基础工具相同，但不含 task/todo_write），
        防止递归委派和规划冲突。
     9. 将基础工具 + todo_write + task + load_skill + compact 组装为完整工具列表，
-       传入 AgentLoop。
+       并交给 SystemPromptManager 在每次请求前生成运行时系统提示词。
 
     关键设计：
     - 主代理拥有完整工具集（含 task、todo_write、compact），子代理仅保留基础工具。
@@ -115,15 +115,7 @@ def build_loop() -> AgentLoop:
     provider = AnthropicProvider(
         model=model,
         base_url=base_url,
-        system=(
-            f"You are a coding agent at {root}. "
-            f"Skills available:\n{skill_registry.catalog()}\n"
-            "Use load_skill to get full details when a task calls for a listed skill. "
-            "Use tools to solve tasks. Destructive operations require approval. "
-            "Before starting any multi-step task, use todo_write to plan your steps. "
-            "Update status as you go. "
-            "For complex sub-problems, use task to spawn a subagent."
-        ),
+        system="You are a coding agent.",
     )
     summary_provider = AnthropicProvider(
         model=model,
@@ -172,27 +164,40 @@ def build_loop() -> AgentLoop:
         EditFileTool(root=root),
         GlobTool(root=root),
     ]
+    memory_manager = MemoryManager(
+        root=root,
+        selection_provider=memory_provider,
+        extraction_provider=memory_provider,
+    )
+    tools = [
+        *base_tools,
+        TodoWriteTool(),
+        TaskTool(
+            provider_factory=build_subagent_provider,
+            tools=subagent_tools,
+            hooks=hooks,
+        ),
+        LoadSkillTool(skill_registry),
+        CompactTool(),
+    ]
+
+    def tool_names() -> list[str]:
+        return [tool.name for tool in tools]
+
+    system_prompt = SystemPromptManager(
+        root=root,
+        tool_names=tool_names,
+        skills_catalog=skill_registry.catalog,
+        memory=memory_manager,
+    )
 
     return AgentLoop(
         provider=provider,
-        tools=[
-            *base_tools,
-            TodoWriteTool(),
-            TaskTool(
-                provider_factory=build_subagent_provider,
-                tools=subagent_tools,
-                hooks=hooks,
-            ),
-            LoadSkillTool(skill_registry),
-            CompactTool(),
-        ],
+        tools=tools,
         hooks=hooks,
         compaction=compaction,
-        memory=MemoryManager(
-            root=root,
-            selection_provider=memory_provider,
-            extraction_provider=memory_provider,
-        ),
+        memory=memory_manager,
+        system_prompt=system_prompt,
     )
 
 
@@ -201,7 +206,7 @@ def main() -> None:
 
     交互逻辑：
     - 每次启动时调用 build_loop() 完成全部组装。
-    - 提示符为 "s08 >> "，用户输入任务后回车发送。
+    - 提示符为 "s10 >> "，用户输入任务后回车发送。
     - 输入 q / quit / exit 或空行则退出程序。
     - 捕获 EOFError（Ctrl+D）与 KeyboardInterrupt（Ctrl+C）实现优雅退出。
     - 调用 loop.run(user_text, messages=history) 执行单轮对话，并打印最终文本。
@@ -212,12 +217,12 @@ def main() -> None:
     """
     loop = build_loop()
     history = []
-    print("my-agent s09: Memory")
+    print("my-agent s10: System Prompt")
     print("输入任务，回车发送；输入 q 退出。\n")
 
     while True:
         try:
-            user_text = input("s09 >> ").strip()
+            user_text = input("s10 >> ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return

@@ -37,15 +37,19 @@ def test_build_loop_registers_load_skill_and_injects_catalog(tmp_path, monkeypat
     assert loop.compaction.summary_provider.kwargs["system"] == (
         "Summarize compacted coding-agent context. Respond with text only."
     )
-    assert "Skills available:" in loop.provider.kwargs["system"]
-    assert "- **code-review**: Review code for bugs." in loop.provider.kwargs["system"]
+    assert loop.provider.kwargs["system"] == "You are a coding agent."
+    assert loop.system_prompt is not None
+    prompt_context = loop.system_prompt.update_context([])
+    system_prompt = loop.system_prompt.get_system_prompt(prompt_context)
+    assert "Skills available:" in system_prompt
+    assert "- **code-review**: Review code for bugs." in system_prompt
     assert (
         "Before starting any multi-step task, use todo_write to plan your steps."
-        in loop.provider.kwargs["system"]
+        in system_prompt
     )
     assert (
         "For multi-step tasks, your first tool call must be todo_write."
-        not in loop.provider.kwargs["system"]
+        not in system_prompt
     )
 
 
@@ -108,16 +112,44 @@ def test_build_loop_configures_memory_manager(tmp_path, monkeypatch):
     assert loop.memory.extraction_provider is loop.memory.selection_provider
 
 
-def test_main_prints_s09_title_and_prompt(monkeypatch, capsys):
+def test_build_loop_configures_system_prompt_manager_with_all_tools(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MODEL_ID", "test-model")
+    monkeypatch.setattr(cli, "AnthropicProvider", DummyProvider)
+    monkeypatch.setattr(cli, "TerminalApprover", lambda: object())
+
+    loop = cli.build_loop()
+
+    context = loop.system_prompt.update_context([])
+    assert context.enabled_tools == (
+        "bash",
+        "read_file",
+        "write_file",
+        "edit_file",
+        "glob",
+        "todo_write",
+        "task",
+        "load_skill",
+        "compact",
+    )
+
+
+def test_main_prints_s10_title(monkeypatch, capsys):
     class RecordingLoop:
         def run(self, user_text, messages=None):
             return ModelResponse(final_text=f"reply:{user_text}")
 
     inputs = iter(["q"])
+    prompts = []
     monkeypatch.setattr(cli, "build_loop", lambda: RecordingLoop())
-    monkeypatch.setattr("builtins.input", lambda prompt: next(inputs))
+    monkeypatch.setattr(
+        "builtins.input", lambda prompt: prompts.append(prompt) or next(inputs)
+    )
 
     cli.main()
 
     output = capsys.readouterr().out
-    assert "my-agent s09: Memory" in output
+    assert "my-agent s10: System Prompt" in output
+    assert prompts == ["s10 >> "]
