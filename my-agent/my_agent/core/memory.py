@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from my_agent.providers.base import ChatProvider
 
@@ -71,6 +72,38 @@ def _parse_memory_text(filename: str, text: str) -> Optional[MemoryFile]:
         type=mem_type,
         body=body.strip(),
     )
+
+
+def _message_text(message: dict[str, Any]) -> str:
+    content = message.get("content", "")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, dict):
+                parts.append(str(item.get("text") or item.get("content") or ""))
+            else:
+                parts.append(str(item))
+        return "\n".join(part for part in parts if part)
+    return str(content)
+
+
+def _recent_user_text(messages: list[dict[str, Any]], limit: int = 3) -> str:
+    user_parts = [
+        _message_text(message)
+        for message in messages
+        if message.get("role") == "user"
+    ]
+    return "\n\n".join(part for part in user_parts[-limit:] if part).strip()
+
+
+def _extract_json_array(text: str) -> Any:
+    start = text.find("[")
+    end = text.rfind("]")
+    if start == -1 or end == -1 or end < start:
+        raise ValueError("No JSON array found")
+    return json.loads(text[start:end + 1])
 
 
 class MemoryManager:
@@ -155,3 +188,89 @@ class MemoryManager:
         if not path.exists() or path.name == self.config.index_filename:
             return None
         return path.read_text(encoding="utf-8")
+
+    def select_relevant_memories(
+        self,
+        messages: list[dict[str, Any]],
+        max_items: Optional[int] = None,
+    ) -> list[str]:
+        memories = self.list_memory_files()
+        recent_text = _recent_user_text(messages)
+        if not memories or not recent_text:
+            return []
+        limit = max_items or self.config.max_selection_items
+        if self.selection_provider is not None:
+            try:
+                catalog = "\n".join(
+                    f"{index}. {memory.name}: {memory.description}"
+                    for index, memory in enumerate(memories, start=1)
+                )
+                prompt = (
+                    "Select relevant memories for the current user request.\n"
+                    "Return a JSON array of 1-based indices. Return [] if none apply.\n\n"
+                    f"Recent user messages:\n{recent_text}\n\n"
+                    f"Available memories:\n{catalog}"
+                )
+                response = self.selection_provider.create_message(
+                    [{"role": "user", "content": prompt}],
+                    tools=[],
+                )
+                raw_indices = _extract_json_array(response.final_text)
+                selected: list[str] = []
+                for raw_index in raw_indices:
+                    if not isinstance(raw_index, int):
+                        continue
+                    if 1 <= raw_index <= len(memories):
+                        filename = memories[raw_index - 1].filename
+                        if filename not in selected:
+                            selected.append(filename)
+                    if len(selected) >= limit:
+                        break
+                return selected
+            except Exception:
+                pass
+        return self._keyword_select(memories, recent_text, limit)
+
+    def _keyword_select(
+        self,
+        memories: list[MemoryFile],
+        recent_text: str,
+        limit: int,
+    ) -> list[str]:
+        query_words = set(re.findall(r"[a-z0-9]+", recent_text.lower()))
+        scored: list[tuple[int, str]] = []
+        for memory in memories:
+            haystack = f"{memory.name} {memory.description}".lower()
+            memory_words = set(re.findall(r"[a-z0-9]+", haystack))
+            score = len(query_words & memory_words)
+            if score > 0:
+                scored.append((score, memory.filename))
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        return [filename for _, filename in scored[:limit]]
+
+    def load_memories(self, messages: list[dict[str, Any]]) -> str:
+        selected = self.select_relevant_memories(messages)
+        contents = [
+            content
+            for filename in selected
+            for content in [self.read_memory_file(filename)]
+            if content
+        ]
+        if not contents:
+            return ""
+        return (
+            "<relevant_memories>\n"
+            + "\n\n".join(contents)
+            + "\n</relevant_memories>"
+        )
+
+    def system_memory_section(self) -> str:
+        index = self.read_memory_index()
+        if not index:
+            return ""
+        return (
+            "Memories available:\n"
+            f"{index}\n\n"
+            "Relevant memories are injected below. Respect user preferences from memory.\n"
+            "When the user says 'remember' or expresses a clear preference, extract it as a memory."
+        )

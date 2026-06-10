@@ -1,4 +1,5 @@
 from my_agent.core.memory import MemoryConfig, MemoryManager
+from my_agent.core.messages import ModelResponse
 
 
 def test_write_memory_file_creates_frontmatter_and_index(tmp_path):
@@ -66,3 +67,73 @@ def test_list_memory_files_excludes_index(tmp_path):
     manager = MemoryManager(root=tmp_path)
 
     assert manager.list_memory_files() == []
+
+
+class JsonSelectionProvider:
+    def __init__(self, text: str):
+        self.text = text
+        self.messages_seen = []
+
+    def create_message(self, messages, tools, system_context=""):
+        self.messages_seen.append(messages)
+        return ModelResponse(final_text=self.text)
+
+
+class FailingSelectionProvider:
+    def create_message(self, messages, tools, system_context=""):
+        raise RuntimeError("selection failed")
+
+
+def test_select_relevant_memories_uses_provider_json_indices(tmp_path):
+    provider = JsonSelectionProvider("[2, 1, 99]")
+    manager = MemoryManager(root=tmp_path, selection_provider=provider)
+    manager.write_memory_file("Python", "project", "Python style", "Use pytest.")
+    manager.write_memory_file("Shell", "user", "Shell preference", "Use PowerShell.")
+    messages = [{"role": "user", "content": "How should shell commands be written?"}]
+
+    selected = manager.select_relevant_memories(messages, max_items=2)
+
+    assert selected == ["shell.md", "python.md"]
+    assert "Return a JSON array" in provider.messages_seen[0][0]["content"]
+
+
+def test_select_relevant_memories_falls_back_to_keywords(tmp_path):
+    manager = MemoryManager(
+        root=tmp_path,
+        selection_provider=FailingSelectionProvider(),
+    )
+    manager.write_memory_file("Testing", "project", "Use pytest style", "Prefer pytest.")
+    manager.write_memory_file("Shell", "user", "Use PowerShell", "Prefer PowerShell.")
+
+    selected = manager.select_relevant_memories(
+        [{"role": "user", "content": "Please add a pytest case."}],
+        max_items=5,
+    )
+
+    assert selected == ["testing.md"]
+
+
+def test_load_memories_wraps_selected_file_contents(tmp_path):
+    provider = JsonSelectionProvider("[1]")
+    manager = MemoryManager(root=tmp_path, selection_provider=provider)
+    manager.write_memory_file("Python", "project", "Python style", "Use pytest.")
+
+    text = manager.load_memories(
+        [{"role": "user", "content": "Need Python test guidance."}]
+    )
+
+    assert text.startswith("<relevant_memories>\n")
+    assert "name: Python" in text
+    assert "Use pytest." in text
+    assert text.endswith("</relevant_memories>")
+
+
+def test_system_memory_section_includes_index_and_instruction(tmp_path):
+    manager = MemoryManager(root=tmp_path)
+    manager.write_memory_file("Python", "project", "Python style", "Use pytest.")
+
+    section = manager.system_memory_section()
+
+    assert section.startswith("Memories available:\n")
+    assert "- [Python](python.md) - Python style" in section
+    assert "Relevant memories are injected below." in section
