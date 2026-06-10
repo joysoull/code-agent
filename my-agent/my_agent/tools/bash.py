@@ -19,14 +19,6 @@ class BashTool:
 
     def run(self, input_data: dict[str, Any]) -> ToolResult:
         command = str(input_data.get("command", ""))
-        # s01 先放一个很薄的安全护栏；完整的权限审批会在 s03 里独立实现。
-        dangerous = ["rm -rf /", "sudo", "shutdown", "reboot", "> /dev/"]
-        if any(pattern in command for pattern in dangerous):
-            return ToolResult(
-                content="Error: command blocked by s01 safety guard",
-                is_error=True,
-            )
-
         try:
             completed = subprocess.run(
                 command,

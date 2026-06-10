@@ -19,6 +19,13 @@
 - `edit_file` 精确替换一次文本
 - `glob` 按模式查找文件
 
+当前 s03 已实现：
+
+- `PermissionPolicy` 执行前权限判断
+- deny list 硬拒绝高风险 bash 命令
+- destructive bash 和工作区外写入触发终端审批
+- `AgentLoop` 在工具执行前统一检查权限
+
 ## 运行测试
 
 ```powershell
@@ -48,4 +55,6 @@ Read README.md and summarize it
 Create test.py that prints hello, then read it back
 Find all Python files
 Replace hello with hi in test.py
+Delete temporary files in the current directory
+Try to run sudo reboot
 ```
