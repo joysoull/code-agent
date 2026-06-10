@@ -30,7 +30,12 @@ def test_build_loop_registers_load_skill_and_injects_catalog(tmp_path, monkeypat
         "todo_write",
         "task",
         "load_skill",
+        "compact",
     ]
+    assert loop.compaction is not None
+    assert loop.compaction.summary_provider.kwargs["system"] == (
+        "Summarize compacted coding-agent context. Respond with text only."
+    )
     assert "Skills available:" in loop.provider.kwargs["system"]
     assert "- **code-review**: Review code for bugs." in loop.provider.kwargs["system"]
 

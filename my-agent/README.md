@@ -62,6 +62,16 @@
 - 子代理不开放 `load_skill`，保持 delegated task 的上下文精简
 - CLI 默认工具数量为 8：`bash`、`read_file`、`write_file`、`edit_file`、`glob`、`todo_write`、`task`、`load_skill`
 
+当前 s08 已实现：
+
+- `CompactionManager` 在模型调用前执行轻量上下文压缩：大工具输出落盘、旧消息 snip、旧 tool result micro compact
+- 超过上下文阈值时，使用独立 summary provider 把历史压缩为 `[Compacted]` 摘要消息
+- `compact` 工具支持模型主动请求压缩，并保留触发压缩的 `tool_use` / `tool_result` 配对
+- provider 抛出 `prompt_too_long` 或 `too many tokens` 时，loop 会执行一次 `[Reactive compact]` 后重试
+- 转录写入 `.transcripts/*.jsonl`，大工具输出写入 `.task_outputs/tool-results/*.txt`
+- 子代理不开放 `compact`，保持 delegated task 的上下文边界清晰
+- CLI 默认工具数量为 9：`bash`、`read_file`、`write_file`、`edit_file`、`glob`、`todo_write`、`task`、`load_skill`、`compact`
+
 ## 运行测试
 
 ```powershell
@@ -102,4 +112,5 @@ Use a task to create s06_demo.py with a slugify(text) function, then verify it f
 What skills are available?
 Load the code-review skill and follow its instructions
 I need to do a code review -- load the relevant skill first
+Use compact to summarize the earlier context before continuing with the current bug
 ```

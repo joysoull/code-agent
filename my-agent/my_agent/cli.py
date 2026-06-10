@@ -3,6 +3,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from my_agent.core.compaction import CompactionManager
 from my_agent.core.hooks import HookEvent, HookRegistry
 from my_agent.core.loop import AgentLoop
 from my_agent.core.permissions import (
@@ -15,6 +16,7 @@ from my_agent.core.skills import SkillRegistry
 from my_agent.providers.anthropic import AnthropicProvider
 from my_agent.tools.base import ToolResult
 from my_agent.tools.bash import BashTool
+from my_agent.tools.compact import CompactTool
 from my_agent.tools.files import EditFileTool, GlobTool, ReadFileTool, WriteFileTool
 from my_agent.tools.skills import LoadSkillTool
 from my_agent.tools.task import TaskTool
@@ -76,6 +78,11 @@ def build_loop() -> AgentLoop:
             "For complex sub-problems, use task to spawn a subagent."
         ),
     )
+    summary_provider = AnthropicProvider(
+        model=model,
+        base_url=base_url,
+        system="Summarize compacted coding-agent context. Respond with text only.",
+    )
 
     def build_subagent_provider() -> AnthropicProvider:
         return AnthropicProvider(
@@ -93,6 +100,7 @@ def build_loop() -> AgentLoop:
         approver=TerminalApprover(),
     )
     hooks = build_default_hooks(root=root, permission=permission)
+    compaction = CompactionManager(root=root, summary_provider=summary_provider)
 
     base_tools = [
         BashTool(cwd=root),
@@ -121,19 +129,21 @@ def build_loop() -> AgentLoop:
                 hooks=hooks,
             ),
             LoadSkillTool(skill_registry),
+            CompactTool(),
         ],
         hooks=hooks,
+        compaction=compaction,
     )
 
 
 def main() -> None:
     loop = build_loop()
-    print("my-agent s07: Skill Loading")
+    print("my-agent s08: Context Compact")
     print("输入任务，回车发送；输入 q 退出。\n")
 
     while True:
         try:
-            user_text = input("s07 >> ").strip()
+            user_text = input("s08 >> ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return
