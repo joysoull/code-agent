@@ -32,6 +32,11 @@ def test_build_loop_registers_load_skill_and_injects_catalog(tmp_path, monkeypat
         "task",
         "load_skill",
         "compact",
+        "create_task",
+        "list_tasks",
+        "get_task",
+        "claim_task",
+        "complete_task",
     ]
     assert loop.compaction is not None
     assert loop.compaction.summary_provider.kwargs["system"] == (
@@ -47,6 +52,7 @@ def test_build_loop_registers_load_skill_and_injects_catalog(tmp_path, monkeypat
         "Before starting any multi-step task, use todo_write to plan your steps."
         in system_prompt
     )
+    assert "For cross-session or dependency-based project work" in system_prompt
     assert (
         "For multi-step tasks, your first tool call must be todo_write."
         not in system_prompt
@@ -133,7 +139,35 @@ def test_build_loop_configures_system_prompt_manager_with_all_tools(
         "task",
         "load_skill",
         "compact",
+        "create_task",
+        "list_tasks",
+        "get_task",
+        "claim_task",
+        "complete_task",
     )
+
+
+def test_build_loop_keeps_task_graph_tools_out_of_subagent_tools(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MODEL_ID", "test-model")
+    monkeypatch.setattr(cli, "AnthropicProvider", DummyProvider)
+    monkeypatch.setattr(cli, "TerminalApprover", lambda: object())
+
+    loop = cli.build_loop()
+
+    task_tool = loop.registry._tools["task"]
+    child_tool_names = [tool.name for tool in task_tool.tools]
+    assert child_tool_names == [
+        "bash",
+        "read_file",
+        "write_file",
+        "edit_file",
+        "glob",
+    ]
+    assert "create_task" not in child_tool_names
+    assert "complete_task" not in child_tool_names
 
 
 def test_build_loop_configures_s11_recovery_fallback_model(tmp_path, monkeypatch):
@@ -148,7 +182,7 @@ def test_build_loop_configures_s11_recovery_fallback_model(tmp_path, monkeypatch
     assert loop.recovery.fallback_model == "fallback-model"
 
 
-def test_main_prints_s11_title(monkeypatch, capsys):
+def test_main_prints_s12_title(monkeypatch, capsys):
     class RecordingLoop:
         def run(self, user_text, messages=None):
             return ModelResponse(final_text=f"reply:{user_text}")
@@ -163,5 +197,5 @@ def test_main_prints_s11_title(monkeypatch, capsys):
     cli.main()
 
     output = capsys.readouterr().out
-    assert "my-agent s11: Error Recovery" in output
-    assert prompts == ["s11 >> "]
+    assert "my-agent s12: Task System" in output
+    assert prompts == ["s12 >> "]

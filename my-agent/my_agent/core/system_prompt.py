@@ -67,6 +67,20 @@ class SystemPromptManager:
                 "Before starting any multi-step task, use todo_write to plan your steps. "
                 "Update status as you go."
             )
+        task_tools = {
+            "create_task",
+            "list_tasks",
+            "get_task",
+            "claim_task",
+            "complete_task",
+        }
+        if task_tools.issubset(set(context.enabled_tools)):
+            sections.append(
+                "For cross-session or dependency-based project work, use the "
+                "task system: create_task, list_tasks, get_task, claim_task, "
+                "and complete_task. Use todo_write for the current task's "
+                "execution checklist."
+            )
         if context.skills_catalog:
             skills_text = f"Skills available:\n{context.skills_catalog}"
             if "load_skill" in context.enabled_tools:

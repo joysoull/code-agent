@@ -16,6 +16,7 @@ from my_agent.core.permissions import (
 from my_agent.core.recovery import RecoveryConfig
 from my_agent.core.skills import SkillRegistry
 from my_agent.core.system_prompt import SystemPromptManager
+from my_agent.core.tasks import TaskManager
 from my_agent.providers.anthropic import AnthropicProvider
 from my_agent.tools.base import ToolResult
 from my_agent.tools.bash import BashTool
@@ -23,6 +24,13 @@ from my_agent.tools.compact import CompactTool
 from my_agent.tools.files import EditFileTool, GlobTool, ReadFileTool, WriteFileTool
 from my_agent.tools.skills import LoadSkillTool
 from my_agent.tools.task import TaskTool
+from my_agent.tools.tasks import (
+    ClaimTaskTool,
+    CompleteTaskTool,
+    CreateTaskTool,
+    GetTaskTool,
+    ListTasksTool,
+)
 from my_agent.tools.todo import TodoWriteTool
 
 
@@ -170,6 +178,7 @@ def build_loop() -> AgentLoop:
         selection_provider=memory_provider,
         extraction_provider=memory_provider,
     )
+    task_manager = TaskManager(root=root)
     tools = [
         *base_tools,
         TodoWriteTool(),
@@ -180,6 +189,11 @@ def build_loop() -> AgentLoop:
         ),
         LoadSkillTool(skill_registry),
         CompactTool(),
+        CreateTaskTool(task_manager),
+        ListTasksTool(task_manager),
+        GetTaskTool(task_manager),
+        ClaimTaskTool(task_manager),
+        CompleteTaskTool(task_manager),
     ]
 
     def tool_names() -> list[str]:
@@ -209,7 +223,7 @@ def main() -> None:
 
     交互逻辑：
     - 每次启动时调用 build_loop() 完成全部组装。
-    - 提示符为 "s11 >> "，用户输入任务后回车发送。
+    - 提示符为 "s12 >> "，用户输入任务后回车发送。
     - 输入 q / quit / exit 或空行则退出程序。
     - 捕获 EOFError（Ctrl+D）与 KeyboardInterrupt（Ctrl+C）实现优雅退出。
     - 调用 loop.run(user_text, messages=history) 执行单轮对话，并打印最终文本。
@@ -220,12 +234,12 @@ def main() -> None:
     """
     loop = build_loop()
     history = []
-    print("my-agent s11: Error Recovery")
+    print("my-agent s12: Task System")
     print("输入任务，回车发送；输入 q 退出。\n")
 
     while True:
         try:
-            user_text = input("s11 >> ").strip()
+            user_text = input("s12 >> ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return

@@ -120,3 +120,26 @@ def test_cache_key_handles_non_ascii_context_values(tmp_path):
     assert "使用中文" in prompt
     assert cached == prompt
     assert manager.stats.cache_hits == 1
+
+
+def test_assemble_system_prompt_includes_task_system_guidance(tmp_path):
+    manager = SystemPromptManager(
+        root=tmp_path,
+        tool_names=lambda: [
+            "todo_write",
+            "create_task",
+            "list_tasks",
+            "get_task",
+            "claim_task",
+            "complete_task",
+        ],
+        skills_catalog="",
+        memory=None,
+    )
+    context = manager.update_context([])
+
+    prompt = manager.assemble_system_prompt(context)
+
+    assert "For cross-session or dependency-based project work" in prompt
+    assert "create_task, list_tasks, get_task, claim_task, and complete_task" in prompt
+    assert "Use todo_write for the current task's execution checklist." in prompt
