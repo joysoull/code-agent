@@ -143,6 +143,26 @@ def test_corrupt_task_json_raises_task_error(tmp_path):
         manager.get_task("task_bad")
 
 
+def test_task_id_rejects_path_traversal(tmp_path):
+    manager = make_manager(tmp_path)
+    manager.create_task("Schema")
+    outside = tmp_path / "task_secret.json"
+    outside.write_text(
+        json.dumps({
+            "id": "task_secret",
+            "subject": "Secret",
+            "description": "",
+            "status": "pending",
+            "owner": None,
+            "blockedBy": [],
+        }),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(TaskError, match="Invalid task id"):
+        manager.get_task("../task_secret")
+
+
 def test_saved_json_uses_tutorial_field_names(tmp_path):
     manager = make_manager(tmp_path)
     task = manager.create_task("Schema", blockedBy=["task_dep"])

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import time
 from dataclasses import asdict, dataclass, field, replace
@@ -10,6 +11,7 @@ from typing import Callable, Optional
 
 
 VALID_TASK_STATUSES = {"pending", "in_progress", "completed"}
+TASK_ID_PATTERN = re.compile(r"^task_[A-Za-z0-9_-]+$")
 
 
 class TaskError(ValueError):
@@ -91,6 +93,7 @@ class TaskManager:
         ]
 
     def get_task(self, task_id: str) -> TaskRecord:
+        self._validate_task_id(task_id)
         path = self._task_path(task_id)
         if not path.exists():
             raise TaskNotFoundError(f"Task {task_id} not found")
@@ -145,6 +148,7 @@ class TaskManager:
         return completed, unblocked
 
     def _task_path(self, task_id: str) -> Path:
+        self._validate_task_id(task_id)
         return self.tasks_dir / f"{task_id}.json"
 
     def _load_path(self, path: Path) -> TaskRecord:
@@ -165,8 +169,7 @@ class TaskManager:
             raise TaskError(f"Could not load task {task_id}: {exc}") from exc
 
     def _validate_record(self, task: TaskRecord) -> None:
-        if not isinstance(task.id, str) or not task.id:
-            raise TaskError("Task id is required")
+        self._validate_task_id(task.id)
         self._normalize_subject(task.subject)
         self._normalize_blocked_by(task.blockedBy)
         if task.status not in VALID_TASK_STATUSES:
@@ -176,6 +179,10 @@ class TaskManager:
             )
         if task.owner is not None and not isinstance(task.owner, str):
             raise TaskError("Task owner must be a string or null")
+
+    def _validate_task_id(self, task_id: str) -> None:
+        if not isinstance(task_id, str) or not TASK_ID_PATTERN.match(task_id):
+            raise TaskError(f"Invalid task id: {task_id}")
 
     def _normalize_subject(self, subject: str) -> str:
         if not isinstance(subject, str) or not subject.strip():
@@ -192,4 +199,6 @@ class TaskManager:
             isinstance(item, str) and item for item in blocked_by
         ):
             raise TaskError("blockedBy must be a list of strings")
+        for item in blocked_by:
+            self._validate_task_id(item)
         return list(blocked_by)
