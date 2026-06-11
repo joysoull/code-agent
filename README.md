@@ -2,7 +2,7 @@
 
 `code-agent` is a learning repository for building a Python coding-agent harness step by step from the updated tutorial series.
 
-The runnable project lives in [`my-agent/`](my-agent/). Its implementation currently covers S01-S11.
+The runnable project lives in [`my-agent/`](my-agent/). Its implementation currently covers S01-S12.
 
 ## Current Progress
 
@@ -17,6 +17,7 @@ The runnable project lives in [`my-agent/`](my-agent/). Its implementation curre
 - S09: durable memory selection, extraction, consolidation, and request-time memory injection.
 - S10: runtime system prompt assembly, real-state prompt context, and deterministic prompt caching.
 - S11: error recovery for max-token truncation, prompt-too-long reactive compaction, 429/529 retry, and optional fallback model switching.
+- S12: persistent task graph stored in `.tasks/`, with dependency-aware `create_task`, `list_tasks`, `get_task`, `claim_task`, and `complete_task` tools.
 
 ## Repository Layout
 
@@ -54,8 +55,8 @@ cd my-agent
 The CLI currently starts as:
 
 ```text
-my-agent s11: Error Recovery
-s11 >>
+my-agent s12: Task System
+s12 >>
 ```
 
 ## More Details

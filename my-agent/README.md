@@ -98,6 +98,15 @@
 - 429 / 529 临时错误使用指数退避和抖动重试
 - 连续 3 次 529 且配置 `FALLBACK_MODEL_ID` 时切换备用模型
 
+当前 s12 已实现：
+
+- `.tasks/task_*.json` 持久化任务图
+- `TaskManager` 创建、读取、列出、认领和完成任务
+- `blockedBy` 依赖未完成或缺失时阻止 `claim_task`
+- 完成任务后报告刚刚解锁的下游任务
+- 主代理开放 `create_task`、`list_tasks`、`get_task`、`claim_task`、`complete_task`
+- 一次性子代理仍只开放基础文件和 bash 工具，不直接修改跨会话任务图
+
 ## 运行测试
 
 ```powershell
@@ -140,4 +149,7 @@ What skills are available?
 Load the code-review skill and follow its instructions
 I need to do a code review -- load the relevant skill first
 Use compact to summarize the earlier context before continuing with the current bug
+Create three persistent tasks for schema, API, and tests. Make API blocked by schema and tests blocked by API.
+List tasks, claim the first unblocked task, then complete it.
+Get the full JSON for the API task.
 ```
